@@ -3,7 +3,10 @@ export const API_BASE =
     ? process.env.INTERNAL_API_URL ||
       process.env.NEXT_PUBLIC_API_URL ||
       'http://127.0.0.1:4000/api/v1'
-    : process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:4000/api/v1';
+    : process.env.NEXT_PUBLIC_API_URL ||
+      (!['127.0.0.1', 'localhost'].includes(window.location.hostname)
+        ? `${window.location.origin}/api/v1`
+        : 'http://127.0.0.1:4000/api/v1');
 
 let cachedCsrfToken = '';
 

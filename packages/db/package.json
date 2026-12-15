@@ -8,7 +8,7 @@
     "db:push": "node scripts/run-prisma.mjs db push",
     "db:migrate": "node scripts/run-prisma.mjs migrate dev",
     "db:migrate:deploy": "node scripts/run-prisma.mjs migrate deploy",
-    "db:seed": "tsx --env-file=../../.env prisma/seed.ts",
+    "db:seed": "node scripts/run-seed.mjs",
     "local-pg": "node scripts/local-pg.mjs"
   },
   "dependencies": {

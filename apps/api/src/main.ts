@@ -15,16 +15,20 @@ import { validateProductionSecrets } from './common/security-config';
 async function bootstrap() {
   validateProductionSecrets();
   const app = await NestFactory.create(AppModule, { rawBody: true });
+  app.getHttpAdapter().getInstance().set('trust proxy', 1);
 
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(cookieParser());
   app.useGlobalFilters(new StructuredExceptionFilter(app.get(PrismaService)));
 
-  const corsOrigins = (
-    process.env.CORS_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000'
-  )
+  const corsOrigins = [
+    process.env.CORS_ORIGINS || 'http://127.0.0.1:3000,http://localhost:3000',
+    process.env.APP_URL || '',
+  ]
+    .join(',')
     .split(',')
-    .map((s) => s.trim());
+    .map((s) => s.trim())
+    .filter(Boolean);
 
   app.enableCors({
     origin: corsOrigins,
