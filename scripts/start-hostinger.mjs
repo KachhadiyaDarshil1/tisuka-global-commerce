@@ -2,11 +2,15 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import dotenv from 'dotenv';
+import { buildAll, hasCompiledArtifacts } from './build-all.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
+const require = createRequire(path.join(rootDir, 'package.json'));
+
 const envPath = path.resolve(rootDir, '.env');
 if (fs.existsSync(envPath)) {
   dotenv.config({ path: envPath });
@@ -28,18 +32,19 @@ let webProc = null;
 let apiReady = false;
 let webReady = false;
 let bootingState = 'STARTING';
+let bootingError = '';
 
-function runCommandAsync(cmd, args, cwd = rootDir) {
+function runNodeBinary(scriptRelPath, args = [], cwd = rootDir) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, {
+    const child = spawn(process.execPath, [path.join(rootDir, scriptRelPath), ...args], {
       cwd,
-      env: { ...sharedEnv, NODE_OPTIONS: sharedEnv.NODE_OPTIONS || '--max-old-space-size=1536' },
+      env: sharedEnv,
       stdio: 'inherit',
-      shell: process.platform === 'win32',
     });
+    child.on('error', reject);
     child.on('exit', (code) => {
       if (code === 0) resolve();
-      else reject(new Error(`${cmd} ${args.join(' ')} exited with code ${code}`));
+      else reject(new Error(`${scriptRelPath} ${args.join(' ')} exited with code ${code}`));
     });
   });
 }
@@ -104,18 +109,24 @@ const server = http.createServer(async (req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
   const isApi = urlPath.startsWith('/api/v1') || urlPath.startsWith('/api/docs');
   if (isApi) {
-    if (!apiReady) {
+    if (!apiReady && bootingState !== 'MISSING_DATABASE_URL' && bootingState !== 'ERROR') {
       await waitBackendReady(`http://127.0.0.1:${apiPort}/api/v1/health`, 12000).then((ok) => {
         if (ok) apiReady = true;
       });
     }
     if (!apiReady) {
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '5' });
-      return res.end(JSON.stringify({ success: false, message: `API initializing (${bootingState})` }));
+      return res.end(
+        JSON.stringify({
+          success: false,
+          message: `API initializing (${bootingState})`,
+          ...(bootingError ? { detail: bootingError } : {}),
+        }),
+      );
     }
     return forwardRequest(req, res, apiPort);
   }
-  if (!webReady) {
+  if (!webReady && bootingState !== 'MISSING_DATABASE_URL' && bootingState !== 'ERROR') {
     await waitBackendReady(`http://127.0.0.1:${webPort}/`, 12000).then((ok) => {
       if (ok) webReady = true;
     });
@@ -123,7 +134,7 @@ const server = http.createServer(async (req, res) => {
   if (!webReady) {
     res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '5' });
     return res.end(
-      `<!doctype html><html><body style="font-family:sans-serif;padding:40px;text-align:center"><h2>Tisuka — Crafted For Modern Kitchen</h2><p>Storefront is starting up (${bootingState}). Please refresh in a few seconds...</p></body></html>`,
+      `<!doctype html><html><body style="font-family:sans-serif;padding:40px;text-align:center"><h2>Tisuka — Crafted For Modern Kitchen</h2><p>Application status: <strong>${bootingState}</strong>${bootingError ? ` — ${bootingError}` : ''}</p></body></html>`,
     );
   }
   return forwardRequest(req, res, webPort);
@@ -133,23 +144,68 @@ server.listen(publicPort, '0.0.0.0', () => {
   console.log(`[Tisuka Hostinger Runtime] Unified gateway listening on http://0.0.0.0:${publicPort}`);
 });
 
-async function bootstrapProcesses() {
-  const hasPrisma = fs.existsSync(path.join(rootDir, 'node_modules/.prisma/client/index.js'));
-  const hasShared = fs.existsSync(path.join(rootDir, 'packages/shared/dist/index.js'));
-  const hasApi = fs.existsSync(path.join(rootDir, 'apps/api/dist/main.js'));
-  const hasWeb = fs.existsSync(path.join(rootDir, 'apps/web/.next/BUILD_ID'));
+async function ensureRemoteDatabaseInitialized() {
+  const dbUrl = (process.env.DATABASE_URL || '').trim();
+  if (!dbUrl) {
+    bootingState = 'MISSING_DATABASE_URL';
+    bootingError = 'Connect Supabase PostgreSQL (or set DATABASE_URL in Hostinger Environment Variables) and redeploy.';
+    console.warn(`[Tisuka Hostinger Runtime] ${bootingError}`);
+    return false;
+  }
 
-  if (!hasPrisma || !hasShared || !hasApi || !hasWeb) {
-    bootingState = 'BUILDING';
-    console.log('[Tisuka Hostinger Runtime] Missing compiled artifacts — running npm run build...');
-    const npmBin = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    await runCommandAsync(npmBin, ['run', 'build'], rootDir);
+  if (dbUrl.includes('127.0.0.1:54329')) {
+    return true;
+  }
+
+  const { PrismaClient } = require(path.join(rootDir, 'node_modules/@prisma/client'));
+  const prisma = new PrismaClient();
+  let needsBootstrap = false;
+  try {
+    const roleCount = await prisma.role.count();
+    if (roleCount === 0) needsBootstrap = true;
+  } catch {
+    needsBootstrap = true;
+  } finally {
+    await prisma.$disconnect().catch(() => undefined);
+  }
+
+  if (needsBootstrap) {
+    bootingState = 'INITIALIZING_POSTGRES_SCHEMA';
+    console.log('[Tisuka Hostinger Runtime] Empty/uninitialized PostgreSQL detected — pushing schema & seeding...');
+    await runNodeBinary('node_modules/prisma/build/index.js', [
+      'db',
+      'push',
+      '--schema=packages/db/prisma/schema.prisma',
+      '--skip-generate',
+    ]);
+    await runNodeBinary('packages/db/scripts/apply-constraints.mjs', []);
+    await runNodeBinary(
+      'node_modules/tsx/dist/cli.mjs',
+      ['prisma/seed.ts'],
+      path.join(rootDir, 'packages/db'),
+    );
+    console.log('[Tisuka Hostinger Runtime] PostgreSQL schema, constraints, and initial data seeded.');
+  }
+
+  return true;
+}
+
+async function bootstrapProcesses() {
+  if (!hasCompiledArtifacts()) {
+    bootingState = 'BUILDING_ARTIFACTS';
+    console.log('[Tisuka Hostinger Runtime] Missing compiled artifacts — building via node...');
+    await buildAll();
+  }
+
+  const dbOk = await ensureRemoteDatabaseInitialized();
+  if (!dbOk) {
+    return;
   }
 
   bootingState = 'LAUNCHING_SERVICES';
   console.log(`[Tisuka Hostinger Runtime] Booting API on :${apiPort} and Web on :${webPort}`);
 
-  apiProc = spawn('node', ['apps/api/dist/main.js'], {
+  apiProc = spawn(process.execPath, ['apps/api/dist/main.js'], {
     cwd: rootDir,
     env: sharedEnv,
     stdio: 'inherit',
@@ -157,7 +213,7 @@ async function bootstrapProcesses() {
 
   const nextBin = path.join(rootDir, 'node_modules/next/dist/bin/next');
   webProc = spawn(
-    'node',
+    process.execPath,
     [nextBin, 'start', '-p', String(webPort), '-H', '127.0.0.1'],
     {
       cwd: path.join(rootDir, 'apps/web'),
@@ -168,11 +224,17 @@ async function bootstrapProcesses() {
 
   apiProc.on('exit', (code) => {
     console.error(`[Tisuka Hostinger Runtime] API exited (${code})`);
-    if (code !== 0) process.exit(code || 1);
+    if (code !== 0) {
+      bootingState = 'ERROR';
+      bootingError = `API process exited with code ${code}`;
+    }
   });
   webProc.on('exit', (code) => {
     console.error(`[Tisuka Hostinger Runtime] Web exited (${code})`);
-    if (code !== 0) process.exit(code || 1);
+    if (code !== 0) {
+      bootingState = 'ERROR';
+      bootingError = `Web process exited with code ${code}`;
+    }
   });
 
   const [aOk, wOk] = await Promise.all([
@@ -186,8 +248,9 @@ async function bootstrapProcesses() {
 }
 
 bootstrapProcesses().catch((err) => {
+  bootingState = 'ERROR';
+  bootingError = err?.message || 'Startup error';
   console.error('[Tisuka Hostinger Runtime] Startup failed:', err);
-  process.exit(1);
 });
 
 function shutdown(signal) {
