@@ -16,9 +16,7 @@
     "@electric-sql/pglite-socket": "^0.0.10",
     "@node-rs/argon2": "^2.0.2",
     "@prisma/client": "^6.6.0",
-    "dotenv": "^16.5.0"
-  },
-  "devDependencies": {
+    "dotenv": "^16.5.0",
     "prisma": "^6.6.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
