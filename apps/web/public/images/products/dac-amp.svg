@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 960" width="800" height="960">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#e2e8f0"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="44%" r="42%">
+      <stop offset="0%" stop-color="#b45309" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#b45309" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="24" stdDeviation="24" flood-color="#0f172a" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+  <rect width="800" height="960" fill="url(#bg)"/>
+  <circle cx="400" cy="420" r="320" fill="url(#glow)"/>
+  <g filter="url(#shadow)">
+    
+      <rect x="275" y="235" width="250" height="390" rx="28" fill="#0f172a"/>
+      <rect x="295" y="260" width="210" height="340" rx="18" fill="#1e293b"/>
+      <circle cx="400" cy="400" r="58" fill="#b45309"/>
+      <circle cx="400" cy="400" r="40" fill="#0f172a"/>
+      <circle cx="350" cy="540" r="14" fill="#fbbf24"/>
+      <circle cx="450" cy="540" r="18" fill="#fbbf24"/>
+    
+  </g>
+  <text x="64" y="840" font-family="Georgia, serif" font-size="28" fill="#0f172a" opacity="0.85">Kinetix Pulse DAC</text>
+  <text x="64" y="878" font-family="system-ui, sans-serif" font-size="16" letter-spacing="3" fill="#475569">DUAL ESS SABRE BALANCED AMP</text>
+</svg>

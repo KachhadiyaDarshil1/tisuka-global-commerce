@@ -1,0 +1,27 @@
+@import "tailwindcss";
+
+:root {
+  --brand-primary: #0f172a;
+  --brand-accent: #b45309;
+  --brand-bg: #fafaf9;
+  --brand-surface: #ffffff;
+  --brand-text: #0f172a;
+  --brand-muted: #475569;
+  --brand-heading-font: 'Playfair Display', Georgia, serif;
+  --brand-body-font: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, sans-serif;
+}
+
+body {
+  background-color: var(--brand-bg);
+  color: var(--brand-text);
+  font-family: var(--brand-body-font);
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-editorial {
+  font-family: var(--brand-heading-font);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

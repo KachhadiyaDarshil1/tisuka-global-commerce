@@ -1,0 +1,24 @@
+{
+  "name": "global-commerce-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Enterprise Single-Seller Global E-Commerce Platform with A-Z Super Admin Panel (100% Prepaid Only)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "db:local": "node packages/db/scripts/local-pg.mjs",
+    "db:push": "npm run db:push --workspace=packages/db",
+    "db:migrate": "npm run db:migrate --workspace=packages/db",
+    "db:generate": "npm run db:generate --workspace=packages/db",
+    "db:seed": "npm run db:seed --workspace=packages/db",
+    "dev:api": "npm run dev --workspace=apps/api",
+    "dev:web": "npm run dev --workspace=apps/web",
+    "build": "npm run build --workspace=packages/shared && npm run build --workspace=apps/api && npm run build --workspace=apps/web",
+    "test": "npm run test --workspace=apps/api && npm run test --workspace=apps/web"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
