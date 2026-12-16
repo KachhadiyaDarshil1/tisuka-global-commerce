@@ -77,7 +77,7 @@ if (isCli) {
     console.log('[Tisuka Build] SKIP_POSTINSTALL_BUILD=1 set; skipping.');
     process.exit(0);
   }
-  if (ifMissingOnly && hasCompiledArtifacts()) {
+  if (ifMissingOnly && process.env.NODE_ENV !== 'production' && hasCompiledArtifacts()) {
     console.log('[Tisuka Build] Compiled artifacts already exist; skipping postinstall build.');
     process.exit(0);
   }

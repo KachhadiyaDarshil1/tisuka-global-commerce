@@ -12,7 +12,7 @@ import { StructuredExceptionFilter } from './common/http-exception.filter';
 import { PrismaService } from './prisma/prisma.service';
 import { validateProductionSecrets } from './common/security-config';
 
-async function bootstrap() {
+export async function createConfiguredNestApp() {
   validateProductionSecrets();
   const app = await NestFactory.create(AppModule, { rawBody: true });
   app.getHttpAdapter().getInstance().set('trust proxy', 1);
@@ -46,10 +46,20 @@ async function bootstrap() {
   const document = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('api/docs', app, document);
 
+  return app;
+}
+
+async function bootstrap() {
+  const app = await createConfiguredNestApp();
   const port = Number(process.env.API_PORT || 4000);
   await app.listen(port, '127.0.0.1');
   console.log(`Tisuka API running on http://127.0.0.1:${port}`);
   console.log(`OpenAPI docs available at http://127.0.0.1:${port}/api/docs`);
 }
 
-bootstrap();
+if (require.main === module) {
+  bootstrap().catch((err) => {
+    console.error('Failed to start Tisuka API:', err);
+    process.exit(1);
+  });
+}

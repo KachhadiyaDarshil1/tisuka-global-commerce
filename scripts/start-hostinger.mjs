@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
+import { Duplex } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
@@ -12,8 +11,6 @@ import { buildAll, hasCompiledArtifacts } from './build-all.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const require = createRequire(path.join(rootDir, 'package.json'));
-const pidFilePath = path.join(os.tmpdir(), 'tisuka-hostinger-pids.json');
-const watchdogPath = path.join(rootDir, 'scripts/child-watchdog.cjs');
 
 const envPath = path.resolve(rootDir, '.env');
 if (fs.existsSync(envPath)) {
@@ -21,108 +18,25 @@ if (fs.existsSync(envPath)) {
 }
 
 const publicPort = Number(process.env.PORT || 3000);
-let apiPort = publicPort === 4000 ? 4001 : Number(process.env.API_PORT || 4000);
-let webPort = publicPort === 3001 ? 3002 : 3001;
-let internalApiUrl = `http://127.0.0.1:${apiPort}/api/v1`;
+const internalApiUrl = 'http://127.0.0.1:4000/api/v1';
+process.env.INTERNAL_API_URL = internalApiUrl;
 
-const sharedEnv = {
-  ...process.env,
-  API_PORT: String(apiPort),
-  INTERNAL_API_URL: internalApiUrl,
-};
-
-function isProcessAlive(pid) {
-  if (!pid || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err?.code === 'EPERM';
-  }
-}
-
-async function reapStaleOrphans() {
-  try {
-    if (!fs.existsSync(pidFilePath)) return;
-    const raw = fs.readFileSync(pidFilePath, 'utf8');
-    const prev = JSON.parse(raw);
-    if (!prev || prev.parentPid === process.pid || isProcessAlive(prev.parentPid)) {
-      return;
-    }
-    const stalePids = Array.isArray(prev.pids) ? prev.pids.filter((p) => Number.isInteger(p) && p > 0) : [];
-    for (const pid of stalePids) {
-      try {
-        process.kill(pid, 'SIGTERM');
-      } catch {
-        // already dead
-      }
-    }
-    if (stalePids.length > 0) {
-      await new Promise((r) => setTimeout(r, 600));
-      for (const pid of stalePids) {
-        if (isProcessAlive(pid)) {
-          try {
-            process.kill(pid, 'SIGKILL');
-          } catch {
-            // ignore
-          }
-        }
-      }
-      console.log(`[Tisuka Hostinger Runtime] Reaped stale orphan child PIDs: ${stalePids.join(', ')}`);
-    }
-  } catch {
-    // ignore corrupt/stale pid file
-  }
-}
-
-function recordChildPids(pids) {
-  try {
-    fs.writeFileSync(
-      pidFilePath,
-      JSON.stringify({ parentPid: process.pid, pids: pids.filter(Boolean), ts: Date.now() }),
-      'utf8',
-    );
-  } catch {
-    // non-fatal
-  }
-}
-
-function tryListenPort(port) {
-  return new Promise((resolve) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.once('error', () => resolve(null));
-    srv.once('listening', () => {
-      const addr = srv.address();
-      const bound = typeof addr === 'object' && addr ? addr.port : port;
-      srv.close(() => resolve(bound));
-    });
-    srv.listen(port, '127.0.0.1');
-  });
-}
-
-async function findFreePort(preferredPort, excludePort = 0) {
-  if (preferredPort > 0 && preferredPort !== excludePort && preferredPort !== publicPort) {
-    const ok = await tryListenPort(preferredPort);
-    if (ok) return ok;
-  }
-  const ephemeral = await tryListenPort(0);
-  if (ephemeral && ephemeral !== excludePort && ephemeral !== publicPort) return ephemeral;
-  return (await tryListenPort(0)) || preferredPort;
-}
-
-let apiProc = null;
-let webProc = null;
-let apiReady = false;
-let webReady = false;
+let nestApp = null;
+let apiHandler = null;
+let nextApp = null;
+let webHandler = null;
 let bootingState = 'STARTING';
 let bootingError = '';
+let readyResolve = null;
+const readyPromise = new Promise((resolve) => {
+  readyResolve = resolve;
+});
 
 function runNodeBinary(scriptRelPath, args = [], cwd = rootDir) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [path.join(rootDir, scriptRelPath), ...args], {
       cwd,
-      env: sharedEnv,
+      env: process.env,
       stdio: 'inherit',
     });
     child.on('error', reject);
@@ -133,109 +47,162 @@ function runNodeBinary(scriptRelPath, args = [], cwd = rootDir) {
   });
 }
 
-function probeOnce(targetPort, targetPath) {
-  return new Promise((resolve) => {
-    const req = http.request(
-      {
-        hostname: '127.0.0.1',
-        port: targetPort,
-        path: targetPath,
-        method: 'GET',
-        agent: false,
-        timeout: 2000,
+function dispatchInMemory(handler, reqPath, init = {}) {
+  return new Promise((resolve, reject) => {
+    const fakeSocket = new Duplex({
+      read() {},
+      write(_chunk, _enc, cb) {
+        cb();
       },
-      (res) => {
-        res.resume();
-        const code = res.statusCode || 500;
-        resolve({ ok: code < 500, reason: `HTTP ${code}` });
-      },
-    );
-    req.on('timeout', () => {
-      req.destroy(new Error('timeout'));
     });
-    req.on('error', (err) => {
-      resolve({ ok: false, reason: err?.code || err?.message || 'connect error' });
-    });
-    req.end();
-  });
-}
+    fakeSocket.remoteAddress = '127.0.0.1';
+    fakeSocket.encrypted = false;
 
-async function waitBackendReady(targetPort, targetPath, timeoutMs = 20000) {
-  const start = Date.now();
-  let lastReason = 'no response';
-  while (Date.now() - start < timeoutMs) {
-    const res = await probeOnce(targetPort, targetPath);
-    if (res.ok) return { ok: true, reason: res.reason };
-    lastReason = res.reason;
-    await new Promise((r) => setTimeout(r, 300));
-  }
-  console.warn(
-    `[Tisuka Hostinger Runtime] Probe failed for http://127.0.0.1:${targetPort}${targetPath} (${lastReason})`,
-  );
-  return { ok: false, reason: lastReason };
-}
+    const req = new http.IncomingMessage(fakeSocket);
+    req.method = (init.method || 'GET').toUpperCase();
+    req.url = reqPath;
 
-function forwardRequest(req, res, targetPort) {
-  const proxyReq = http.request(
-    {
-      hostname: '127.0.0.1',
-      port: targetPort,
-      path: req.url || '/',
-      method: req.method,
-      headers: {
-        ...req.headers,
-        'x-forwarded-host': req.headers['x-forwarded-host'] || req.headers.host || '',
-        'x-forwarded-proto':
-          req.headers['x-forwarded-proto'] || (req.socket?.encrypted ? 'https' : 'http'),
-      },
-    },
-    (proxyRes) => {
-      res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
-      proxyRes.pipe(res, { end: true });
-    },
-  );
+    const headers = {};
+    if (init.headers) {
+      const h = new Headers(init.headers);
+      h.forEach((v, k) => {
+        headers[k.toLowerCase()] = v;
+      });
+    }
+    if (!headers.host) headers.host = '127.0.0.1:4000';
+    req.headers = headers;
 
-  proxyReq.on('error', (err) => {
-    if (!res.headersSent) {
-      res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '3' });
-      res.end(
-        JSON.stringify({
-          success: false,
-          message: `Tisuka upstream starting (${bootingState})`,
-          detail: err.message,
-        }),
-      );
-    } else {
-      res.end();
+    let rawBody = null;
+    if (init.body !== undefined && init.body !== null) {
+      rawBody = Buffer.isBuffer(init.body)
+        ? init.body
+        : Buffer.from(typeof init.body === 'string' ? init.body : String(init.body));
+      if (!headers['content-length']) headers['content-length'] = String(rawBody.length);
+    }
+
+    const res = new http.ServerResponse(req);
+    const chunks = [];
+    const origWriteHead = res.writeHead.bind(res);
+    const origWrite = res.write.bind(res);
+    const origEnd = res.end.bind(res);
+
+    res.writeHead = (statusCode, statusMessage, hdrs) => {
+      if (typeof statusMessage === 'object' && statusMessage !== null) {
+        hdrs = statusMessage;
+        statusMessage = undefined;
+      }
+      res.statusCode = statusCode;
+      if (hdrs) {
+        for (const [k, v] of Object.entries(hdrs)) {
+          if (v !== undefined) res.setHeader(k, v);
+        }
+      }
+      return res;
+    };
+
+    res.write = (chunk, encoding, cb) => {
+      if (typeof encoding === 'function') {
+        cb = encoding;
+        encoding = undefined;
+      }
+      if (chunk) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding || 'utf8'));
+      }
+      if (typeof cb === 'function') cb();
+      return true;
+    };
+
+    res.end = (chunk, encoding, cb) => {
+      if (typeof chunk === 'function') {
+        cb = chunk;
+        chunk = undefined;
+      } else if (typeof encoding === 'function') {
+        cb = encoding;
+        encoding = undefined;
+      }
+      if (chunk) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding || 'utf8'));
+      }
+      const resHeaders = new Headers();
+      for (const [k, v] of Object.entries(res.getHeaders())) {
+        if (v === undefined) continue;
+        if (Array.isArray(v)) {
+          for (const item of v) resHeaders.append(k, String(item));
+        } else {
+          resHeaders.set(k, String(v));
+        }
+      }
+      const bodyBuf = Buffer.concat(chunks);
+      if (typeof cb === 'function') cb();
+      res.emit('finish');
+      resolve(new Response(bodyBuf, { status: res.statusCode || 200, headers: resHeaders }));
+      return res;
+    };
+
+    // Suppress unused variable warnings while keeping defaults clean
+    void origWriteHead;
+    void origWrite;
+    void origEnd;
+
+    if (rawBody) req.push(rawBody);
+    req.push(null);
+
+    try {
+      handler(req, res);
+    } catch (err) {
+      reject(err);
     }
   });
-
-  req.pipe(proxyReq, { end: true });
 }
 
+const originalFetch = globalThis.fetch.bind(globalThis);
+globalThis.fetch = function tisukaInProcessFetch(input, init) {
+  const rawUrl =
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.toString()
+        : input?.url || '';
+  if (
+    apiHandler &&
+    (rawUrl.startsWith(internalApiUrl) ||
+      rawUrl.startsWith('http://127.0.0.1:4000/api/v1') ||
+      rawUrl.startsWith('http://127.0.0.1:4001/api/v1'))
+  ) {
+    const parsed = new URL(rawUrl);
+    return dispatchInMemory(apiHandler, `${parsed.pathname}${parsed.search}`, init);
+  }
+  return originalFetch(input, init);
+};
+
 const server = http.createServer(async (req, res) => {
+  if (!req.headers['x-forwarded-host'] && req.headers.host) {
+    req.headers['x-forwarded-host'] = req.headers.host;
+  }
+  if (!req.headers['x-forwarded-proto']) {
+    req.headers['x-forwarded-proto'] = req.socket?.encrypted ? 'https' : 'http';
+  }
+
+  if (
+    bootingState !== 'READY' &&
+    bootingState !== 'MISSING_DATABASE_URL' &&
+    bootingState !== 'ERROR'
+  ) {
+    await Promise.race([
+      readyPromise,
+      new Promise((r) => setTimeout(r, 15000)),
+    ]);
+  }
+
   const urlPath = (req.url || '/').split('?')[0];
   const isSeoEndpoint =
     urlPath === '/robots.txt' ||
     urlPath === '/sitemap.xml' ||
     /^\/sitemap-[a-z0-9-]+\.xml$/i.test(urlPath);
   const isApi = urlPath.startsWith('/api/v1') || urlPath.startsWith('/api/docs') || isSeoEndpoint;
+
   if (isApi) {
-    if (isSeoEndpoint) {
-      const qs = (req.url || '').includes('?') ? (req.url || '').slice((req.url || '').indexOf('?')) : '';
-      req.url = `/api/v1/seo${urlPath}${qs}`;
-    }
-    const isInitializing =
-      bootingState === 'STARTING' ||
-      bootingState === 'BUILDING_ARTIFACTS' ||
-      bootingState === 'INITIALIZING_POSTGRES_SCHEMA' ||
-      bootingState === 'LAUNCHING_SERVICES';
-    if (!apiReady && isInitializing) {
-      await waitBackendReady(apiPort, '/api/v1/health', 12000).then((r) => {
-        if (r.ok) apiReady = true;
-      });
-    }
-    if (!apiReady) {
+    if (!apiHandler || bootingState !== 'READY') {
       res.writeHead(503, { 'Content-Type': 'application/json', 'Retry-After': '5' });
       return res.end(
         JSON.stringify({
@@ -245,25 +212,21 @@ const server = http.createServer(async (req, res) => {
         }),
       );
     }
-    return forwardRequest(req, res, apiPort);
+    if (isSeoEndpoint) {
+      const qs = (req.url || '').includes('?') ? (req.url || '').slice((req.url || '').indexOf('?')) : '';
+      req.url = `/api/v1/seo${urlPath}${qs}`;
+    }
+    return apiHandler(req, res);
   }
-  const isInitializingWeb =
-    bootingState === 'STARTING' ||
-    bootingState === 'BUILDING_ARTIFACTS' ||
-    bootingState === 'INITIALIZING_POSTGRES_SCHEMA' ||
-    bootingState === 'LAUNCHING_SERVICES';
-  if (!webReady && isInitializingWeb) {
-    await waitBackendReady(webPort, '/', 12000).then((r) => {
-      if (r.ok) webReady = true;
-    });
-  }
-  if (!webReady) {
+
+  if (!webHandler || bootingState !== 'READY') {
     res.writeHead(503, { 'Content-Type': 'text/html; charset=utf-8', 'Retry-After': '5' });
     return res.end(
       `<!doctype html><html><body style="font-family:sans-serif;padding:40px;text-align:center"><h2>Tisuka — Crafted For Modern Kitchen</h2><p>Application status: <strong>${bootingState}</strong>${bootingError ? ` — ${bootingError}` : ''}</p></body></html>`,
     );
   }
-  return forwardRequest(req, res, webPort);
+
+  return webHandler(req, res);
 });
 
 server.listen(publicPort, '0.0.0.0', () => {
@@ -274,7 +237,8 @@ async function ensureRemoteDatabaseInitialized() {
   const dbUrl = (process.env.DATABASE_URL || '').trim();
   if (!dbUrl) {
     bootingState = 'MISSING_DATABASE_URL';
-    bootingError = 'Connect Supabase PostgreSQL (or set DATABASE_URL in Hostinger Environment Variables) and redeploy.';
+    bootingError =
+      'Connect Supabase PostgreSQL (or set DATABASE_URL in Hostinger Environment Variables) and redeploy.';
     console.warn(`[Tisuka Hostinger Runtime] ${bootingError}`);
     return false;
   }
@@ -297,7 +261,9 @@ async function ensureRemoteDatabaseInitialized() {
 
   if (needsBootstrap) {
     bootingState = 'INITIALIZING_POSTGRES_SCHEMA';
-    console.log('[Tisuka Hostinger Runtime] Empty/uninitialized PostgreSQL detected — pushing schema & seeding...');
+    console.log(
+      '[Tisuka Hostinger Runtime] Empty/uninitialized PostgreSQL detected — pushing schema & seeding...',
+    );
     await runNodeBinary('node_modules/prisma/build/index.js', [
       'db',
       'push',
@@ -316,7 +282,7 @@ async function ensureRemoteDatabaseInitialized() {
   return true;
 }
 
-async function bootstrapProcesses() {
+async function bootstrapInProcess() {
   if (!hasCompiledArtifacts()) {
     bootingState = 'BUILDING_ARTIFACTS';
     console.log('[Tisuka Hostinger Runtime] Missing compiled artifacts — building via node...');
@@ -325,83 +291,49 @@ async function bootstrapProcesses() {
 
   const dbOk = await ensureRemoteDatabaseInitialized();
   if (!dbOk) {
+    readyResolve?.();
     return;
   }
 
-  await reapStaleOrphans();
-
-  apiPort = await findFreePort(apiPort, publicPort);
-  webPort = await findFreePort(webPort, apiPort);
-  internalApiUrl = `http://127.0.0.1:${apiPort}/api/v1`;
-  sharedEnv.API_PORT = String(apiPort);
-  sharedEnv.INTERNAL_API_URL = internalApiUrl;
-  sharedEnv.TISUKA_PARENT_PID = String(process.pid);
-
   bootingState = 'LAUNCHING_SERVICES';
-  console.log(`[Tisuka Hostinger Runtime] Booting API on :${apiPort} and Web on :${webPort}`);
+  console.log('[Tisuka Hostinger Runtime] Initializing unified in-process NestJS API + Next.js Web...');
 
-  apiProc = spawn(process.execPath, ['-r', watchdogPath, 'apps/api/dist/main.js'], {
-    cwd: rootDir,
-    env: sharedEnv,
-    stdio: 'inherit',
+  const { createConfiguredNestApp } = require(path.join(rootDir, 'apps/api/dist/main.js'));
+  nestApp = await createConfiguredNestApp();
+  await nestApp.init();
+  apiHandler = nestApp.getHttpAdapter().getInstance();
+
+  const nextModule = require(path.join(rootDir, 'node_modules/next'));
+  const createNext = typeof nextModule === 'function' ? nextModule : nextModule.default;
+  nextApp = createNext({
+    dev: false,
+    dir: path.join(rootDir, 'apps/web'),
   });
+  await nextApp.prepare();
+  webHandler = nextApp.getRequestHandler();
 
-  const nextBin = path.join(rootDir, 'node_modules/next/dist/bin/next');
-  webProc = spawn(
-    process.execPath,
-    ['-r', watchdogPath, nextBin, 'start', '-p', String(webPort), '-H', '127.0.0.1'],
-    {
-      cwd: path.join(rootDir, 'apps/web'),
-      env: sharedEnv,
-      stdio: 'inherit',
-    },
-  );
-  recordChildPids([apiProc.pid, webProc.pid]);
-
-  apiProc.on('exit', (code) => {
-    console.error(`[Tisuka Hostinger Runtime] API exited (${code})`);
-    if (code !== 0) {
-      bootingState = 'ERROR';
-      bootingError = `API process exited with code ${code}`;
-    }
-  });
-  webProc.on('exit', (code) => {
-    console.error(`[Tisuka Hostinger Runtime] Web exited (${code})`);
-    if (code !== 0) {
-      bootingState = 'ERROR';
-      bootingError = `Web process exited with code ${code}`;
-    }
-  });
-
-  const [aRes, wRes] = await Promise.all([
-    waitBackendReady(apiPort, '/api/v1/health', 20000),
-    waitBackendReady(webPort, '/', 20000),
-  ]);
-  apiReady = aRes.ok;
-  webReady = wRes.ok;
-  bootingState = apiReady && webReady ? 'READY' : 'PARTIAL';
-  if (!apiReady || !webReady) {
-    bootingError = `api=${aRes.ok ? 'ok' : aRes.reason}, web=${wRes.ok ? 'ok' : wRes.reason}`;
-  }
-  console.log(`[Tisuka Hostinger Runtime] Status: ${bootingState} (api=${apiReady}, web=${webReady})`);
+  bootingState = 'READY';
+  readyResolve?.();
+  console.log('[Tisuka Hostinger Runtime] Status: READY (unified single-process API + Web active)');
 }
 
-bootstrapProcesses().catch((err) => {
+bootstrapInProcess().catch((err) => {
   bootingState = 'ERROR';
   bootingError = err?.message || 'Startup error';
+  readyResolve?.();
   console.error('[Tisuka Hostinger Runtime] Startup failed:', err);
 });
 
-function shutdown(signal) {
+async function shutdown(signal) {
   console.log(`[Tisuka Hostinger Runtime] Received ${signal}, shutting down cleanly...`);
   server.close();
-  if (apiProc) apiProc.kill(signal);
-  if (webProc) webProc.kill(signal);
   try {
-    if (fs.existsSync(pidFilePath)) {
-      const raw = JSON.parse(fs.readFileSync(pidFilePath, 'utf8'));
-      if (raw?.parentPid === process.pid) fs.unlinkSync(pidFilePath);
-    }
+    if (nestApp) await nestApp.close();
+  } catch {
+    // ignore
+  }
+  try {
+    if (nextApp && typeof nextApp.close === 'function') await nextApp.close();
   } catch {
     // ignore
   }
