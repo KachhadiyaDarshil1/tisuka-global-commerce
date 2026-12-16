@@ -31,6 +31,7 @@ function runNodeScript(scriptRelPath, args = [], cwd = rootDir) {
 export function hasCompiledArtifacts() {
   return (
     fs.existsSync(path.join(rootDir, 'node_modules/.prisma/client/index.js')) &&
+    fs.existsSync(path.join(rootDir, 'packages/db/dist/index.js')) &&
     fs.existsSync(path.join(rootDir, 'packages/shared/dist/index.js')) &&
     fs.existsSync(path.join(rootDir, 'apps/api/dist/main.js')) &&
     fs.existsSync(path.join(rootDir, 'apps/web/.next/BUILD_ID'))
@@ -44,20 +45,26 @@ export async function buildAll() {
     '--schema=packages/db/prisma/schema.prisma',
   ]);
 
-  console.log('[Tisuka Build] 2/4 Building @gcp/shared...');
+  console.log('[Tisuka Build] 2/5 Building @gcp/db...');
+  await runNodeScript('node_modules/typescript/bin/tsc', [
+    '-p',
+    'packages/db/tsconfig.build.json',
+  ]);
+
+  console.log('[Tisuka Build] 3/5 Building @gcp/shared...');
   await runNodeScript('node_modules/typescript/bin/tsc', [
     '-p',
     'packages/shared/tsconfig.json',
   ]);
 
-  console.log('[Tisuka Build] 3/4 Building @gcp/api...');
+  console.log('[Tisuka Build] 4/5 Building @gcp/api...');
   await runNodeScript(
     'node_modules/@nestjs/cli/bin/nest.js',
     ['build'],
     path.join(rootDir, 'apps/api'),
   );
 
-  console.log('[Tisuka Build] 4/4 Building @gcp/web...');
+  console.log('[Tisuka Build] 5/5 Building @gcp/web...');
   await runNodeScript(
     'node_modules/next/dist/bin/next',
     ['build'],
