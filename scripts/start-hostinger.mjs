@@ -133,22 +133,46 @@ function runNodeBinary(scriptRelPath, args = [], cwd = rootDir) {
   });
 }
 
-async function probeOnce(url) {
-  try {
-    const r = await fetch(url);
-    return r.status < 500;
-  } catch {
-    return false;
-  }
+function probeOnce(targetPort, targetPath) {
+  return new Promise((resolve) => {
+    const req = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: targetPort,
+        path: targetPath,
+        method: 'GET',
+        agent: false,
+        timeout: 2000,
+      },
+      (res) => {
+        res.resume();
+        const code = res.statusCode || 500;
+        resolve({ ok: code < 500, reason: `HTTP ${code}` });
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy(new Error('timeout'));
+    });
+    req.on('error', (err) => {
+      resolve({ ok: false, reason: err?.code || err?.message || 'connect error' });
+    });
+    req.end();
+  });
 }
 
-async function waitBackendReady(checkUrl, timeoutMs = 45000) {
+async function waitBackendReady(targetPort, targetPath, timeoutMs = 20000) {
   const start = Date.now();
+  let lastReason = 'no response';
   while (Date.now() - start < timeoutMs) {
-    if (await probeOnce(checkUrl)) return true;
+    const res = await probeOnce(targetPort, targetPath);
+    if (res.ok) return { ok: true, reason: res.reason };
+    lastReason = res.reason;
     await new Promise((r) => setTimeout(r, 300));
   }
-  return false;
+  console.warn(
+    `[Tisuka Hostinger Runtime] Probe failed for http://127.0.0.1:${targetPort}${targetPath} (${lastReason})`,
+  );
+  return { ok: false, reason: lastReason };
 }
 
 function forwardRequest(req, res, targetPort) {
@@ -201,9 +225,14 @@ const server = http.createServer(async (req, res) => {
       const qs = (req.url || '').includes('?') ? (req.url || '').slice((req.url || '').indexOf('?')) : '';
       req.url = `/api/v1/seo${urlPath}${qs}`;
     }
-    if (!apiReady && bootingState !== 'MISSING_DATABASE_URL' && bootingState !== 'ERROR') {
-      await waitBackendReady(`http://127.0.0.1:${apiPort}/api/v1/health`, 12000).then((ok) => {
-        if (ok) apiReady = true;
+    const isInitializing =
+      bootingState === 'STARTING' ||
+      bootingState === 'BUILDING_ARTIFACTS' ||
+      bootingState === 'INITIALIZING_POSTGRES_SCHEMA' ||
+      bootingState === 'LAUNCHING_SERVICES';
+    if (!apiReady && isInitializing) {
+      await waitBackendReady(apiPort, '/api/v1/health', 12000).then((r) => {
+        if (r.ok) apiReady = true;
       });
     }
     if (!apiReady) {
@@ -218,9 +247,14 @@ const server = http.createServer(async (req, res) => {
     }
     return forwardRequest(req, res, apiPort);
   }
-  if (!webReady && bootingState !== 'MISSING_DATABASE_URL' && bootingState !== 'ERROR') {
-    await waitBackendReady(`http://127.0.0.1:${webPort}/`, 12000).then((ok) => {
-      if (ok) webReady = true;
+  const isInitializingWeb =
+    bootingState === 'STARTING' ||
+    bootingState === 'BUILDING_ARTIFACTS' ||
+    bootingState === 'INITIALIZING_POSTGRES_SCHEMA' ||
+    bootingState === 'LAUNCHING_SERVICES';
+  if (!webReady && isInitializingWeb) {
+    await waitBackendReady(webPort, '/', 12000).then((r) => {
+      if (r.ok) webReady = true;
     });
   }
   if (!webReady) {
@@ -339,14 +373,17 @@ async function bootstrapProcesses() {
     }
   });
 
-  const [aOk, wOk] = await Promise.all([
-    waitBackendReady(`http://127.0.0.1:${apiPort}/api/v1/health`, 45000),
-    waitBackendReady(`http://127.0.0.1:${webPort}/`, 45000),
+  const [aRes, wRes] = await Promise.all([
+    waitBackendReady(apiPort, '/api/v1/health', 20000),
+    waitBackendReady(webPort, '/', 20000),
   ]);
-  apiReady = aOk;
-  webReady = wOk;
-  bootingState = aOk && wOk ? 'READY' : 'PARTIAL';
-  console.log(`[Tisuka Hostinger Runtime] Status: ${bootingState} (api=${aOk}, web=${wOk})`);
+  apiReady = aRes.ok;
+  webReady = wRes.ok;
+  bootingState = apiReady && webReady ? 'READY' : 'PARTIAL';
+  if (!apiReady || !webReady) {
+    bootingError = `api=${aRes.ok ? 'ok' : aRes.reason}, web=${wRes.ok ? 'ok' : wRes.reason}`;
+  }
+  console.log(`[Tisuka Hostinger Runtime] Status: ${bootingState} (api=${apiReady}, web=${webReady})`);
 }
 
 bootstrapProcesses().catch((err) => {
