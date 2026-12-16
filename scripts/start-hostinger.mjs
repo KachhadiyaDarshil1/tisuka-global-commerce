@@ -226,6 +226,13 @@ const server = http.createServer(async (req, res) => {
     );
   }
 
+  // Normalize trailing slash (e.g. Hostinger DirectorySlash /admin -> /admin/)
+  // so Next.js renders directly without bouncing 308 <-> 301.
+  if (urlPath.length > 1 && urlPath.endsWith('/')) {
+    const qs = (req.url || '').includes('?') ? (req.url || '').slice((req.url || '').indexOf('?')) : '';
+    req.url = `${urlPath.slice(0, -1)}${qs}`;
+  }
+
   return webHandler(req, res);
 });
 
