@@ -295,6 +295,25 @@ async function bootstrapInProcess() {
     return;
   }
 
+  // After any DDL bootstrap (which requires session mode), switch Supabase Supavisor
+  // URLs to transaction pooling (:6543?pgbouncer=true) with bounded pool size so
+  // multiple Hostinger workers never exhaust session pooler slots (EMAXCONNSESSION).
+  try {
+    const parsed = new URL((process.env.DATABASE_URL || '').trim());
+    if (!parsed.hostname.includes('127.0.0.1') && parsed.hostname !== 'localhost') {
+      if (parsed.hostname.endsWith('.pooler.supabase.com') && (parsed.port === '5432' || !parsed.port)) {
+        parsed.port = '6543';
+        parsed.searchParams.set('pgbouncer', 'true');
+      }
+      if (!parsed.searchParams.has('connection_limit')) {
+        parsed.searchParams.set('connection_limit', '3');
+      }
+      process.env.DATABASE_URL = parsed.toString();
+    }
+  } catch {
+    // keep original DATABASE_URL
+  }
+
   bootingState = 'LAUNCHING_SERVICES';
   console.log('[Tisuka Hostinger Runtime] Initializing unified in-process NestJS API + Next.js Web...');
 
