@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -10,6 +12,8 @@ import { buildAll, hasCompiledArtifacts } from './build-all.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const require = createRequire(path.join(rootDir, 'package.json'));
+const pidFilePath = path.join(os.tmpdir(), 'tisuka-hostinger-pids.json');
+const watchdogPath = path.join(rootDir, 'scripts/child-watchdog.cjs');
 
 const envPath = path.resolve(rootDir, '.env');
 if (fs.existsSync(envPath)) {
@@ -17,15 +21,95 @@ if (fs.existsSync(envPath)) {
 }
 
 const publicPort = Number(process.env.PORT || 3000);
-const apiPort = publicPort === 4000 ? 4001 : Number(process.env.API_PORT || 4000);
-const webPort = publicPort === 3001 ? 3002 : 3001;
-const internalApiUrl = `http://127.0.0.1:${apiPort}/api/v1`;
+let apiPort = publicPort === 4000 ? 4001 : Number(process.env.API_PORT || 4000);
+let webPort = publicPort === 3001 ? 3002 : 3001;
+let internalApiUrl = `http://127.0.0.1:${apiPort}/api/v1`;
 
 const sharedEnv = {
   ...process.env,
   API_PORT: String(apiPort),
   INTERNAL_API_URL: internalApiUrl,
 };
+
+function isProcessAlive(pid) {
+  if (!pid || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+async function reapStaleOrphans() {
+  try {
+    if (!fs.existsSync(pidFilePath)) return;
+    const raw = fs.readFileSync(pidFilePath, 'utf8');
+    const prev = JSON.parse(raw);
+    if (!prev || prev.parentPid === process.pid || isProcessAlive(prev.parentPid)) {
+      return;
+    }
+    const stalePids = Array.isArray(prev.pids) ? prev.pids.filter((p) => Number.isInteger(p) && p > 0) : [];
+    for (const pid of stalePids) {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {
+        // already dead
+      }
+    }
+    if (stalePids.length > 0) {
+      await new Promise((r) => setTimeout(r, 600));
+      for (const pid of stalePids) {
+        if (isProcessAlive(pid)) {
+          try {
+            process.kill(pid, 'SIGKILL');
+          } catch {
+            // ignore
+          }
+        }
+      }
+      console.log(`[Tisuka Hostinger Runtime] Reaped stale orphan child PIDs: ${stalePids.join(', ')}`);
+    }
+  } catch {
+    // ignore corrupt/stale pid file
+  }
+}
+
+function recordChildPids(pids) {
+  try {
+    fs.writeFileSync(
+      pidFilePath,
+      JSON.stringify({ parentPid: process.pid, pids: pids.filter(Boolean), ts: Date.now() }),
+      'utf8',
+    );
+  } catch {
+    // non-fatal
+  }
+}
+
+function tryListenPort(port) {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.once('error', () => resolve(null));
+    srv.once('listening', () => {
+      const addr = srv.address();
+      const bound = typeof addr === 'object' && addr ? addr.port : port;
+      srv.close(() => resolve(bound));
+    });
+    srv.listen(port, '127.0.0.1');
+  });
+}
+
+async function findFreePort(preferredPort, excludePort = 0) {
+  if (preferredPort > 0 && preferredPort !== excludePort && preferredPort !== publicPort) {
+    const ok = await tryListenPort(preferredPort);
+    if (ok) return ok;
+  }
+  const ephemeral = await tryListenPort(0);
+  if (ephemeral && ephemeral !== excludePort && ephemeral !== publicPort) return ephemeral;
+  return (await tryListenPort(0)) || preferredPort;
+}
 
 let apiProc = null;
 let webProc = null;
@@ -107,8 +191,16 @@ function forwardRequest(req, res, targetPort) {
 
 const server = http.createServer(async (req, res) => {
   const urlPath = (req.url || '/').split('?')[0];
-  const isApi = urlPath.startsWith('/api/v1') || urlPath.startsWith('/api/docs');
+  const isSeoEndpoint =
+    urlPath === '/robots.txt' ||
+    urlPath === '/sitemap.xml' ||
+    /^\/sitemap-[a-z0-9-]+\.xml$/i.test(urlPath);
+  const isApi = urlPath.startsWith('/api/v1') || urlPath.startsWith('/api/docs') || isSeoEndpoint;
   if (isApi) {
+    if (isSeoEndpoint) {
+      const qs = (req.url || '').includes('?') ? (req.url || '').slice((req.url || '').indexOf('?')) : '';
+      req.url = `/api/v1/seo${urlPath}${qs}`;
+    }
     if (!apiReady && bootingState !== 'MISSING_DATABASE_URL' && bootingState !== 'ERROR') {
       await waitBackendReady(`http://127.0.0.1:${apiPort}/api/v1/health`, 12000).then((ok) => {
         if (ok) apiReady = true;
@@ -202,10 +294,19 @@ async function bootstrapProcesses() {
     return;
   }
 
+  await reapStaleOrphans();
+
+  apiPort = await findFreePort(apiPort, publicPort);
+  webPort = await findFreePort(webPort, apiPort);
+  internalApiUrl = `http://127.0.0.1:${apiPort}/api/v1`;
+  sharedEnv.API_PORT = String(apiPort);
+  sharedEnv.INTERNAL_API_URL = internalApiUrl;
+  sharedEnv.TISUKA_PARENT_PID = String(process.pid);
+
   bootingState = 'LAUNCHING_SERVICES';
   console.log(`[Tisuka Hostinger Runtime] Booting API on :${apiPort} and Web on :${webPort}`);
 
-  apiProc = spawn(process.execPath, ['apps/api/dist/main.js'], {
+  apiProc = spawn(process.execPath, ['-r', watchdogPath, 'apps/api/dist/main.js'], {
     cwd: rootDir,
     env: sharedEnv,
     stdio: 'inherit',
@@ -214,13 +315,14 @@ async function bootstrapProcesses() {
   const nextBin = path.join(rootDir, 'node_modules/next/dist/bin/next');
   webProc = spawn(
     process.execPath,
-    [nextBin, 'start', '-p', String(webPort), '-H', '127.0.0.1'],
+    ['-r', watchdogPath, nextBin, 'start', '-p', String(webPort), '-H', '127.0.0.1'],
     {
       cwd: path.join(rootDir, 'apps/web'),
       env: sharedEnv,
       stdio: 'inherit',
     },
   );
+  recordChildPids([apiProc.pid, webProc.pid]);
 
   apiProc.on('exit', (code) => {
     console.error(`[Tisuka Hostinger Runtime] API exited (${code})`);
@@ -258,6 +360,14 @@ function shutdown(signal) {
   server.close();
   if (apiProc) apiProc.kill(signal);
   if (webProc) webProc.kill(signal);
+  try {
+    if (fs.existsSync(pidFilePath)) {
+      const raw = JSON.parse(fs.readFileSync(pidFilePath, 'utf8'));
+      if (raw?.parentPid === process.pid) fs.unlinkSync(pidFilePath);
+    }
+  } catch {
+    // ignore
+  }
   process.exit(0);
 }
 
