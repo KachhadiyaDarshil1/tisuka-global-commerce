@@ -17,6 +17,8 @@ export function OrdersAdminModule() {
   const [inspectOutcome, setInspectOutcome] = useState<'ACCEPTED' | 'PARTIALLY_ACCEPTED' | 'REJECTED' | 'DAMAGED'>('ACCEPTED');
   const [inspectNotes, setInspectNotes] = useState('');
   const [inspectQtys, setInspectQtys] = useState<Record<string, { accepted: number; damaged: number; rejected: number }>>({});
+  const [orderTab, setOrderTab] = useState<'ALL' | 'PENDING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED'>('ALL');
+  const [orderSearch, setOrderSearch] = useState('');
 
   const load = () => {
     apiRequest('/admin/orders', { isAdmin: true }).then(setOrders).catch(() => undefined);
@@ -25,12 +27,62 @@ export function OrdersAdminModule() {
   useEffect(load, []);
 
   const selectedOrder = orders.find((o) => o.id === selectedOrderId) || null;
+  const filteredOrders = orders.filter((o) => {
+    if (orderTab === 'PENDING' && !['CONFIRMED', 'PROCESSING', 'PACKED'].includes(o.status)) return false;
+    if (orderTab === 'SHIPPED' && !['SHIPPED', 'IN_TRANSIT'].includes(o.status)) return false;
+    if (orderTab === 'DELIVERED' && o.status !== 'DELIVERED') return false;
+    if (orderTab === 'CANCELLED' && o.status !== 'CANCELLED') return false;
+    if (orderSearch.trim()) {
+      const q = orderSearch.trim().toLowerCase();
+      return (
+        (o.orderNumber || '').toLowerCase().includes(q) ||
+        (o.user?.email || '').toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {msg && <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800">{msg}</div>}
       {errMsg && <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-800">{errMsg}</div>}
-      <div className="rounded-2xl bg-white border border-slate-200 overflow-x-auto">
+
+      {/* Meesho Supplier Order Status Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white border border-slate-200 p-3">
+        <div className="flex flex-wrap gap-1.5 text-xs">
+          {(
+            [
+              ['ALL', `All (${orders.length})`],
+              ['PENDING', `Pending (${orders.filter((o) => ['CONFIRMED', 'PROCESSING', 'PACKED'].includes(o.status)).length})`],
+              ['SHIPPED', `Shipped (${orders.filter((o) => ['SHIPPED', 'IN_TRANSIT'].includes(o.status)).length})`],
+              ['DELIVERED', `Delivered (${orders.filter((o) => o.status === 'DELIVERED').length})`],
+              ['CANCELLED', `Cancelled (${orders.filter((o) => o.status === 'CANCELLED').length})`],
+            ] as const
+          ).map(([tabKey, label]) => (
+            <button
+              key={tabKey}
+              type="button"
+              onClick={() => setOrderTab(tabKey)}
+              className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+                orderTab === tabKey
+                  ? 'bg-[#1e1b4b] text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <input
+          type="search"
+          value={orderSearch}
+          onChange={(e) => setOrderSearch(e.target.value)}
+          placeholder="Search order # or email..."
+          className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs w-full sm:w-60 focus:border-[#9f2089] focus:outline-none"
+        />
+      </div>
+
+      <div className="rounded-xl bg-white border border-slate-200 overflow-x-auto">
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
             <tr>
@@ -44,7 +96,14 @@ export function OrdersAdminModule() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {orders.map((o) => (
+            {filteredOrders.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="p-8 text-center text-slate-500">
+                  No orders in this tab yet.
+                </td>
+              </tr>
+            ) : (
+            filteredOrders.map((o) => (
               <tr key={o.id} className={selectedOrderId === o.id ? 'bg-amber-50/40' : ''}>
                 <td className="p-3 font-mono font-semibold">{o.orderNumber}</td>
                 <td className="p-3">{o.user?.email}</td>
@@ -124,7 +183,8 @@ export function OrdersAdminModule() {
                   </button>
                 </td>
               </tr>
-            ))}
+            ))
+            )}
           </tbody>
         </table>
       </div>

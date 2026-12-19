@@ -10,6 +10,8 @@ export function ProductsAdminModule() {
   const [brands, setBrands] = useState<any[]>([]);
   const [attrGroups, setAttrGroups] = useState<any[]>([]);
   const [search, setSearch] = useState('');
+  const [statusTab, setStatusTab] = useState<'ALL' | 'ACTIVE' | 'DRAFT' | 'OUT_OF_STOCK'>('ALL');
+  const [showAttributes, setShowAttributes] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<any>(null);
   const [msg, setMsg] = useState('');
@@ -121,23 +123,57 @@ export function ProductsAdminModule() {
     load();
   };
 
+  const filteredProducts = products.filter((p) => {
+    const stock = (p.inventoryItems || []).reduce((s: number, i: any) => s + (i.onHand - i.reserved), 0);
+    if (statusTab === 'ACTIVE') return p.status === 'ACTIVE' && stock > 0;
+    if (statusTab === 'DRAFT') return p.status !== 'ACTIVE';
+    if (statusTab === 'OUT_OF_STOCK') return stock <= 0;
+    return true;
+  });
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap justify-between gap-3">
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search products by name or SKU..."
-          className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs w-72"
-        />
-        <button
-          type="button"
-          onClick={() => setShowCreate(!showCreate)}
-          className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
-        >
-          {showCreate ? 'Close Form' : '+ Add Product'}
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white border border-slate-200 p-3">
+        <div className="flex flex-wrap gap-1.5 text-xs">
+          {(
+            [
+              ['ALL', `All (${products.length})`],
+              ['ACTIVE', 'Live'],
+              ['DRAFT', 'Draft / Archived'],
+              ['OUT_OF_STOCK', 'Out of Stock'],
+            ] as const
+          ).map(([tabKey, label]) => (
+            <button
+              key={tabKey}
+              type="button"
+              onClick={() => setStatusTab(tabKey)}
+              className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+                statusTab === tabKey
+                  ? 'bg-[#1e1b4b] text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search products or SKU..."
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs w-56 focus:border-[#9f2089] focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => setShowCreate(!showCreate)}
+            className="rounded-lg bg-[#9f2089] px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+          >
+            {showCreate ? 'Close Form' : '+ Add Product'}
+          </button>
+        </div>
       </div>
 
       {msg && <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-3 text-xs text-emerald-800">{msg}</div>}
@@ -460,70 +496,8 @@ export function ProductsAdminModule() {
         </div>
       )}
 
-      {/* Attribute Groups Admin Manager */}
-      <div className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 text-xs">
-        <h3 className="font-bold text-sm">Category-Specific Attribute Groups ({attrGroups.length})</h3>
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setErrMsg('');
-            const values = newAttr.valuesCsv
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean)
-              .map((v) => ({ value: v.toLowerCase(), label: v }));
-            await apiRequest('/admin/attributes', {
-              method: 'POST',
-              isAdmin: true,
-              body: JSON.stringify({
-                code: newAttr.code,
-                name: newAttr.name,
-                categorySlug: newAttr.categorySlug || null,
-                inputType: newAttr.inputType,
-                values,
-              }),
-            });
-            setNewAttr({ code: '', name: '', categorySlug: '', inputType: 'SELECT', valuesCsv: '' });
-            setMsg('Attribute group saved');
-            load();
-          }}
-          className="grid sm:grid-cols-6 gap-2"
-        >
-          <input required placeholder="Code (e.g. DRIVER_SIZE)" value={newAttr.code} onChange={(e) => setNewAttr({ ...newAttr, code: e.target.value.toUpperCase() })} className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono uppercase" />
-          <input required placeholder="Label (e.g. Driver Size)" value={newAttr.name} onChange={(e) => setNewAttr({ ...newAttr, name: e.target.value })} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
-          <input placeholder="Category Slug (opt)" value={newAttr.categorySlug} onChange={(e) => setNewAttr({ ...newAttr, categorySlug: e.target.value })} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
-          <select value={newAttr.inputType} onChange={(e) => setNewAttr({ ...newAttr, inputType: e.target.value })} className="rounded-lg border border-slate-300 px-2.5 py-1.5">
-            <option value="SELECT">SELECT</option>
-            <option value="COLOR">COLOR</option>
-            <option value="TEXT">TEXT</option>
-          </select>
-          <input placeholder="Values CSV (e.g. 40mm,50mm)" value={newAttr.valuesCsv} onChange={(e) => setNewAttr({ ...newAttr, valuesCsv: e.target.value })} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
-          <button className="rounded-lg bg-slate-900 font-semibold text-white px-3 py-1.5">+ Save Attribute Group</button>
-        </form>
-        {attrGroups.length > 0 && (
-          <div className="flex flex-wrap gap-2">
-            {attrGroups.map((ag: any) => (
-              <div key={ag.id} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 flex items-center gap-2">
-                <span>
-                  <strong>{ag.name}</strong> ({ag.code}){ag.categorySlug ? ` [${ag.categorySlug}]` : ''}: {(ag.values || []).map((v: any) => v.label).join(', ')}
-                </span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiRequest(`/admin/attributes/${ag.id}`, { method: 'DELETE', isAdmin: true });
-                    load();
-                  }}
-                  className="text-rose-600 font-bold"
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-2xl bg-white border border-slate-200 overflow-x-auto">
+      {/* Products Table */}
+      <div className="rounded-xl bg-white border border-slate-200 overflow-x-auto">
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
             <tr>
@@ -536,7 +510,14 @@ export function ProductsAdminModule() {
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {products.map((p) => {
+            {filteredProducts.length === 0 ? (
+              <tr>
+                <td colSpan={6} className="p-8 text-center text-slate-500">
+                  No products in this tab yet. Click <strong>+ Add Product</strong> above to upload your first item.
+                </td>
+              </tr>
+            ) : (
+            filteredProducts.map((p) => {
               const stock = (p.inventoryItems || []).reduce((s: number, i: any) => s + (i.onHand - i.reserved), 0);
               return (
                 <tr key={p.id}>
@@ -546,7 +527,7 @@ export function ProductsAdminModule() {
                   <td className="p-3 tabular-nums">{stock}</td>
                   <td className="p-3"><span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700 font-semibold">{p.status}</span></td>
                   <td className="p-3 flex gap-3">
-                    <button type="button" onClick={() => setEditing(p)} className="text-amber-700 font-semibold hover:underline">Edit</button>
+                    <button type="button" onClick={() => setEditing(p)} className="text-[#9f2089] font-semibold hover:underline">Edit</button>
                     <button
                       type="button"
                       onClick={async () => {
@@ -560,9 +541,88 @@ export function ProductsAdminModule() {
                   </td>
                 </tr>
               );
-            })}
+            })
+            )}
           </tbody>
         </table>
+      </div>
+
+      {/* Collapsible Variant Attribute Groups */}
+      <div className="rounded-xl bg-white border border-slate-200 p-4 space-y-3 text-xs">
+        <div className="flex items-center justify-between">
+          <h3 className="font-bold text-sm text-slate-800">
+            Variant Attribute Groups ({attrGroups.length})
+          </h3>
+          <button
+            type="button"
+            onClick={() => setShowAttributes((v) => !v)}
+            className="text-xs font-semibold text-[#9f2089] hover:underline"
+          >
+            {showAttributes ? 'Hide Attributes' : 'Manage Attributes'}
+          </button>
+        </div>
+        {showAttributes && (
+          <>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setErrMsg('');
+                const values = newAttr.valuesCsv
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .map((v) => ({ value: v.toLowerCase(), label: v }));
+                await apiRequest('/admin/attributes', {
+                  method: 'POST',
+                  isAdmin: true,
+                  body: JSON.stringify({
+                    code: newAttr.code,
+                    name: newAttr.name,
+                    categorySlug: newAttr.categorySlug || null,
+                    inputType: newAttr.inputType,
+                    values,
+                  }),
+                });
+                setNewAttr({ code: '', name: '', categorySlug: '', inputType: 'SELECT', valuesCsv: '' });
+                setMsg('Attribute group saved');
+                load();
+              }}
+              className="grid sm:grid-cols-6 gap-2"
+            >
+              <input required placeholder="Code (e.g. DRIVER_SIZE)" value={newAttr.code} onChange={(e) => setNewAttr({ ...newAttr, code: e.target.value.toUpperCase() })} className="rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono uppercase" />
+              <input required placeholder="Label (e.g. Driver Size)" value={newAttr.name} onChange={(e) => setNewAttr({ ...newAttr, name: e.target.value })} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+              <input placeholder="Category Slug (opt)" value={newAttr.categorySlug} onChange={(e) => setNewAttr({ ...newAttr, categorySlug: e.target.value })} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+              <select value={newAttr.inputType} onChange={(e) => setNewAttr({ ...newAttr, inputType: e.target.value })} className="rounded-lg border border-slate-300 px-2.5 py-1.5">
+                <option value="SELECT">SELECT</option>
+                <option value="COLOR">COLOR</option>
+                <option value="TEXT">TEXT</option>
+              </select>
+              <input placeholder="Values CSV (e.g. 40mm,50mm)" value={newAttr.valuesCsv} onChange={(e) => setNewAttr({ ...newAttr, valuesCsv: e.target.value })} className="rounded-lg border border-slate-300 px-2.5 py-1.5" />
+              <button className="rounded-lg bg-slate-900 font-semibold text-white px-3 py-1.5">+ Save Attribute Group</button>
+            </form>
+            {attrGroups.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {attrGroups.map((ag: any) => (
+                  <div key={ag.id} className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 flex items-center gap-2">
+                    <span>
+                      <strong>{ag.name}</strong> ({ag.code}){ag.categorySlug ? ` [${ag.categorySlug}]` : ''}: {(ag.values || []).map((v: any) => v.label).join(', ')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiRequest(`/admin/attributes/${ag.id}`, { method: 'DELETE', isAdmin: true });
+                        load();
+                      }}
+                      className="text-rose-600 font-bold"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
