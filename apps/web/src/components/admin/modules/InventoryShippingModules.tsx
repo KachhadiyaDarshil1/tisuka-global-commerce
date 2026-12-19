@@ -417,6 +417,127 @@ export function ShippingAdminModule() {
         </form>
       )}
 
+      {data.shipments.length > 0 && (
+        <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-bold text-sm">Shipments &amp; Shiprocket Dispatch Console ({data.shipments.length})</h2>
+            <span className="text-[11px] text-slate-500">Sync live tracking, schedule Shiprocket pickups, or download PDF labels</span>
+          </div>
+          <div className="divide-y divide-slate-100">
+            {data.shipments.map((sh: any) => (
+              <div key={sh.id} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="font-mono font-semibold text-slate-900">
+                    {sh.trackingNumber} — Order {sh.order?.orderNumber} ({sh.carrierCode})
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Status: <span className="font-semibold text-slate-800">{sh.status}</span>
+                    {sh.courierName ? ` • Courier: ${sh.courierName}` : ''}
+                    {sh.externalOrderId ? ` • SR Order #${sh.externalOrderId}` : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {sh.labelUrl?.startsWith('http') && (
+                    <a
+                      href={sh.labelUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="rounded border border-amber-300 bg-amber-50 px-2.5 py-1 font-semibold text-amber-800"
+                    >
+                      PDF Label
+                    </a>
+                  )}
+                  {sh.externalShipmentId && sh.status !== 'CANCELLED' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setErrMsg('');
+                          try {
+                            const updated = await apiRequest(`/admin/shipments/${sh.id}/shiprocket/sync`, {
+                              method: 'POST',
+                              isAdmin: true,
+                            });
+                            setMsg(`Synced tracking for ${sh.trackingNumber}: ${updated.status}`);
+                            load();
+                          } catch (err: any) {
+                            setErrMsg(err?.message || 'Tracking sync failed');
+                          }
+                        }}
+                        className="rounded border border-sky-300 bg-sky-50 px-2.5 py-1 font-semibold text-sky-800"
+                      >
+                        Sync Shiprocket
+                      </button>
+                      {!sh.pickupScheduledAt && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setErrMsg('');
+                            try {
+                              await apiRequest(`/admin/shipments/${sh.id}/shiprocket/pickup`, {
+                                method: 'POST',
+                                isAdmin: true,
+                              });
+                              setMsg(`Pickup scheduled for ${sh.trackingNumber}`);
+                              load();
+                            } catch (err: any) {
+                              setErrMsg(err?.message || 'Pickup scheduling failed');
+                            }
+                          }}
+                          className="rounded bg-emerald-700 px-2.5 py-1 font-semibold text-white"
+                        >
+                          Schedule Pickup
+                        </button>
+                      )}
+                      {!sh.labelUrl?.startsWith('http') && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            setErrMsg('');
+                            try {
+                              await apiRequest(`/admin/shipments/${sh.id}/shiprocket/label`, {
+                                method: 'POST',
+                                isAdmin: true,
+                              });
+                              setMsg(`Generated label for ${sh.trackingNumber}`);
+                              load();
+                            } catch (err: any) {
+                              setErrMsg(err?.message || 'Label generation failed');
+                            }
+                          }}
+                          className="rounded border border-slate-300 px-2.5 py-1 font-semibold text-slate-700"
+                        >
+                          Generate Label
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setErrMsg('');
+                          try {
+                            await apiRequest(`/admin/shipments/${sh.id}/shiprocket/cancel`, {
+                              method: 'POST',
+                              isAdmin: true,
+                            });
+                            setMsg(`Cancelled Shiprocket order for ${sh.trackingNumber}`);
+                            load();
+                          } catch (err: any) {
+                            setErrMsg(err?.message || 'Cancellation failed');
+                          }
+                        }}
+                        className="rounded border border-rose-300 px-2.5 py-1 font-semibold text-rose-700"
+                      >
+                        Cancel SR
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3 text-xs">
         <h2 className="font-bold text-sm">Shipping Methods & Delivery SLAs</h2>
         <div className="space-y-2">

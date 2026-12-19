@@ -19,6 +19,18 @@ export function OrdersAdminModule() {
   const [inspectQtys, setInspectQtys] = useState<Record<string, { accepted: number; damaged: number; rejected: number }>>({});
   const [orderTab, setOrderTab] = useState<'ALL' | 'PENDING' | 'SHIPPED' | 'DELIVERED' | 'CANCELLED'>('ALL');
   const [orderSearch, setOrderSearch] = useState('');
+  const [pushOrder, setPushOrder] = useState<any | null>(null);
+  const [srWeightKg, setSrWeightKg] = useState('0.5');
+  const [srLengthCm, setSrLengthCm] = useState('20');
+  const [srBreadthCm, setSrBreadthCm] = useState('15');
+  const [srHeightCm, setSrHeightCm] = useState('10');
+  const [srPickupLoc, setSrPickupLoc] = useState('');
+  const [srCourierId, setSrCourierId] = useState<string>('');
+  const [srAssignAwb, setSrAssignAwb] = useState(true);
+  const [srSchedulePickup, setSrSchedulePickup] = useState(false);
+  const [srCouriers, setSrCouriers] = useState<any[]>([]);
+  const [srLoadingCouriers, setSrLoadingCouriers] = useState(false);
+  const [srBusy, setSrBusy] = useState(false);
 
   const load = () => {
     apiRequest('/admin/orders', { isAdmin: true }).then(setOrders).catch(() => undefined);
@@ -130,44 +142,160 @@ export function OrdersAdminModule() {
                 </td>
                 <td className="p-3">
                   {o.shipments?.length > 0 ? (
-                    <div className="flex flex-col gap-1">
-                      <span className="font-mono text-emerald-700">{o.shipments[0].trackingNumber}</span>
+                    <div className="flex flex-col gap-1.5">
+                      <span className="font-mono font-semibold text-emerald-700">{o.shipments[0].trackingNumber}</span>
+                      {o.shipments[0].courierName && (
+                        <span className="text-[10px] text-slate-500">
+                          {o.shipments[0].courierName} • {o.shipments[0].status}
+                        </span>
+                      )}
+                      {o.shipments[0].externalOrderId && (
+                        <span className="text-[10px] font-mono text-sky-700">
+                          SR #{o.shipments[0].externalOrderId}
+                        </span>
+                      )}
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {o.shipments[0].labelUrl?.startsWith('http') ? (
+                          <a
+                            href={o.shipments[0].labelUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="rounded bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800 hover:bg-amber-100"
+                          >
+                            PDF Label
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const label = await apiRequest(
+                                `/orders/${o.orderNumber}/label/${o.shipments[0].trackingNumber}`,
+                                { isAdmin: true },
+                              );
+                              const blob = new Blob([JSON.stringify(label, null, 2)], { type: 'application/json' });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = `AWB-${o.shipments[0].trackingNumber}.json`;
+                              a.click();
+                              setMsg(`Downloaded authorized AWB manifest for ${o.shipments[0].trackingNumber}`);
+                            }}
+                            className="text-[10px] text-amber-700 hover:underline font-semibold text-left"
+                          >
+                            AWB Manifest
+                          </button>
+                        )}
+                        {o.shipments[0].externalShipmentId && o.shipments[0].status !== 'CANCELLED' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setErrMsg('');
+                                try {
+                                  const res = await apiRequest(`/admin/shipments/${o.shipments[0].id}/shiprocket/sync`, {
+                                    method: 'POST',
+                                    isAdmin: true,
+                                  });
+                                  setMsg(`Synced Shiprocket tracking: ${res.status}`);
+                                  load();
+                                } catch (err: any) {
+                                  setErrMsg(err?.message || 'Shiprocket tracking sync failed');
+                                }
+                              }}
+                              className="rounded bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-semibold text-sky-800 hover:bg-sky-100"
+                            >
+                              Sync
+                            </button>
+                            {!o.shipments[0].pickupScheduledAt && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setErrMsg('');
+                                  try {
+                                    await apiRequest(`/admin/shipments/${o.shipments[0].id}/shiprocket/pickup`, {
+                                      method: 'POST',
+                                      isAdmin: true,
+                                    });
+                                    setMsg(`Shiprocket pickup scheduled for ${o.shipments[0].trackingNumber}`);
+                                    load();
+                                  } catch (err: any) {
+                                    setErrMsg(err?.message || 'Pickup scheduling failed');
+                                  }
+                                }}
+                                className="rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                Pickup
+                              </button>
+                            )}
+                            {!o.shipments[0].labelUrl?.startsWith('http') && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  setErrMsg('');
+                                  try {
+                                    const res = await apiRequest(`/admin/shipments/${o.shipments[0].id}/shiprocket/label`, {
+                                      method: 'POST',
+                                      isAdmin: true,
+                                    });
+                                    setMsg(res.labelUrl ? 'Shiprocket PDF Label generated' : 'Label request sent');
+                                    load();
+                                  } catch (err: any) {
+                                    setErrMsg(err?.message || 'Label generation failed');
+                                  }
+                                }}
+                                className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-700"
+                              >
+                                Gen Label
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {o.countryCode === 'IN' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setErrMsg('');
+                            setPushOrder(o);
+                            setSrCouriers([]);
+                            setSrCourierId('');
+                            setSrWeightKg('0.5');
+                            setSrLengthCm('20');
+                            setSrBreadthCm('15');
+                            setSrHeightCm('10');
+                            setSrPickupLoc('');
+                          }}
+                          className="rounded-lg bg-[#9f2089] px-2.5 py-1 text-white font-semibold hover:opacity-90"
+                        >
+                          Push to Shiprocket
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={async () => {
-                          const label = await apiRequest(
-                            `/orders/${o.orderNumber}/label/${o.shipments[0].trackingNumber}`,
-                            { isAdmin: true },
-                          );
-                          const blob = new Blob([JSON.stringify(label, null, 2)], { type: 'application/json' });
-                          const url = URL.createObjectURL(blob);
-                          const a = document.createElement('a');
-                          a.href = url;
-                          a.download = `AWB-${o.shipments[0].trackingNumber}.json`;
-                          a.click();
-                          setMsg(`Downloaded authorized AWB manifest for ${o.shipments[0].trackingNumber}`);
+                          setErrMsg('');
+                          try {
+                            const sh = await apiRequest(`/admin/orders/${o.id}/shipment`, {
+                              method: 'POST',
+                              isAdmin: true,
+                              body: JSON.stringify({
+                                carrierCode: o.countryCode === 'IN' ? 'SHIPROCKET' : 'DHL_EXPRESS',
+                              }),
+                            });
+                            setMsg(`Shipment created: ${sh.trackingNumber}`);
+                            load();
+                          } catch (err: any) {
+                            setErrMsg(err?.message || 'Failed to generate AWB');
+                          }
                         }}
-                        className="text-[11px] text-amber-700 hover:underline font-semibold text-left"
+                        className="rounded-lg bg-slate-900 px-2.5 py-1 text-white font-semibold"
                       >
-                        Download AWB Manifest
+                        {o.countryCode === 'IN' ? 'Quick AWB' : 'DHL AWB'}
                       </button>
                     </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const sh = await apiRequest(`/admin/orders/${o.id}/shipment`, {
-                          method: 'POST',
-                          isAdmin: true,
-                          body: JSON.stringify({ carrierCode: o.countryCode === 'IN' ? 'SHIPROCKET' : 'DHL_EXPRESS' }),
-                        });
-                        setMsg(`Shipment created: ${sh.trackingNumber}`);
-                        load();
-                      }}
-                      className="rounded-lg bg-slate-900 px-2.5 py-1 text-white font-semibold"
-                    >
-                      Generate AWB
-                    </button>
                   )}
                 </td>
                 <td className="p-3">
@@ -274,6 +402,200 @@ export function OrdersAdminModule() {
               ))
             )}
           </div>
+        </div>
+      )}
+
+      {pushOrder && (
+        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSrBusy(true);
+              setErrMsg('');
+              try {
+                const sh = await apiRequest(`/admin/orders/${pushOrder.id}/shiprocket/push`, {
+                  method: 'POST',
+                  isAdmin: true,
+                  body: JSON.stringify({
+                    weightKg: Number(srWeightKg) || 0.5,
+                    lengthCm: Number(srLengthCm) || 20,
+                    breadthCm: Number(srBreadthCm) || 15,
+                    heightCm: Number(srHeightCm) || 10,
+                    pickupLocation: srPickupLoc.trim() || undefined,
+                    courierId: srCourierId ? Number(srCourierId) : undefined,
+                    assignAwb: srAssignAwb,
+                    generateLabel: srAssignAwb,
+                    schedulePickup: srAssignAwb && srSchedulePickup,
+                  }),
+                });
+                setMsg(
+                  `Pushed Order ${pushOrder.orderNumber} to Shiprocket (#${sh.externalOrderId || sh.trackingNumber})`,
+                );
+                setPushOrder(null);
+                load();
+              } catch (err: any) {
+                setErrMsg(err?.message || 'Push to Shiprocket failed');
+              } finally {
+                setSrBusy(false);
+              }
+            }}
+            className="bg-white rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl text-xs max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900">
+                  Push Order {pushOrder.orderNumber} to Shiprocket
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  100% Prepaid Adhoc Order &rarr; Courier AWB &rarr; PDF Label &amp; Pickup
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPushOrder(null)}
+                className="text-slate-500 hover:text-slate-900 font-semibold"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600">Weight (kg)</span>
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0.1"
+                  required
+                  value={srWeightKg}
+                  onChange={(e) => setSrWeightKg(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600">Length (cm)</span>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={srLengthCm}
+                  onChange={(e) => setSrLengthCm(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600">Breadth (cm)</span>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={srBreadthCm}
+                  onChange={(e) => setSrBreadthCm(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-600">Height (cm)</span>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  value={srHeightCm}
+                  onChange={(e) => setSrHeightCm(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5"
+                />
+              </label>
+            </div>
+
+            <div className="space-y-2">
+              <input
+                placeholder="Pickup Location Nickname (optional, uses default configured in Shiprocket)"
+                value={srPickupLoc}
+                onChange={(e) => setSrPickupLoc(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={srLoadingCouriers}
+                  onClick={async () => {
+                    setSrLoadingCouriers(true);
+                    setErrMsg('');
+                    try {
+                      const res = await apiRequest(
+                        `/admin/orders/${pushOrder.id}/shiprocket/couriers?weightKg=${encodeURIComponent(srWeightKg)}`,
+                        { isAdmin: true },
+                      );
+                      setSrCouriers(res.couriers || []);
+                      if (res.pickupLocation && !srPickupLoc) {
+                        setSrPickupLoc(res.pickupLocation);
+                      }
+                      if (res.couriers?.[0]) {
+                        setSrCourierId(String(res.couriers[0].courierCompanyId));
+                      }
+                    } catch (err: any) {
+                      setErrMsg(err?.message || 'Unable to fetch Shiprocket couriers');
+                    } finally {
+                      setSrLoadingCouriers(false);
+                    }
+                  }}
+                  className="rounded-lg border border-sky-300 bg-sky-50 px-3 py-1.5 font-semibold text-sky-900 hover:bg-sky-100 disabled:opacity-50"
+                >
+                  {srLoadingCouriers ? 'Checking Live Rates...' : 'Fetch Live Shiprocket Couriers & Rates'}
+                </button>
+              </div>
+              {srCouriers.length > 0 && (
+                <select
+                  value={srCourierId}
+                  onChange={(e) => setSrCourierId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                >
+                  <option value="">Auto-Select Recommended Shiprocket Courier</option>
+                  {srCouriers.map((c: any) => (
+                    <option key={c.courierCompanyId} value={c.courierCompanyId}>
+                      {c.courierName} — INR {c.rate} (ETD: {c.estimatedDeliveryDays || c.etd || 'Standard'})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="space-y-1.5 border-t border-slate-100 pt-2">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={srAssignAwb}
+                  onChange={(e) => setSrAssignAwb(e.target.checked)}
+                />
+                <span>Auto-assign Courier AWB &amp; generate PDF shipping label immediately</span>
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  disabled={!srAssignAwb}
+                  checked={srSchedulePickup}
+                  onChange={(e) => setSrSchedulePickup(e.target.checked)}
+                />
+                <span>Schedule Shiprocket courier pickup immediately after AWB assignment</span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPushOrder(null)}
+                className="rounded-lg border border-slate-300 px-4 py-2 font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={srBusy}
+                className="rounded-lg bg-[#9f2089] px-4 py-2 font-semibold text-white hover:opacity-90 disabled:opacity-50"
+              >
+                {srBusy ? 'Pushing to Shiprocket...' : 'Confirm & Push to Shiprocket'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

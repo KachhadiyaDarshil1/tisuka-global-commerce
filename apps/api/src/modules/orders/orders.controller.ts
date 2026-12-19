@@ -48,19 +48,12 @@ export class OrdersController {
   async courierWebhook(
     @Param('carrier') carrier: string,
     @Headers('x-webhook-signature') signature = '',
+    @Headers('x-api-key') apiKey = '',
     @Req() req: Request & { rawBody?: Buffer },
-    @Body()
-    body: {
-      eventId?: string;
-      event?: string;
-      trackingNumber: string;
-      status: string;
-      location?: string;
-      description?: string;
-    },
+    @Body() body: Record<string, any>,
   ) {
     const rawBody = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(body);
-    const data = await this.jobs.handleCourierWebhook(carrier, rawBody, signature, body);
+    const data = await this.jobs.handleCourierWebhook(carrier, rawBody, signature, body, apiKey);
     return { success: true, data };
   }
 
@@ -374,13 +367,116 @@ export class OrdersController {
   async adminCreateShipment(
     @CurrentAdmin() admin: AuthenticatedAdmin,
     @Param('id') id: string,
-    @Body() body: { carrierCode: string; trackingNumber?: string },
+    @Body() body: { carrierCode: string; trackingNumber?: string; manualOnly?: boolean },
   ) {
     const data = await this.orders.adminCreateShipment(
       admin.adminUserId,
       admin.email,
       id,
       body,
+    );
+    return { success: true, data };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(AdminAuthGuard)
+  @RequirePermissions(PERMISSIONS.SHIPPING_MANAGE)
+  @Get('admin/orders/:id/shiprocket/couriers')
+  async getOrderShiprocketCouriers(
+    @Param('id') id: string,
+    @Query('weightKg') weightKg?: string,
+  ) {
+    const data = await this.orders.getShiprocketCourierOptionsForOrder(
+      id,
+      weightKg ? Number(weightKg) : undefined,
+    );
+    return { success: true, data };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(AdminAuthGuard)
+  @RequirePermissions(PERMISSIONS.SHIPPING_MANAGE)
+  @Post('admin/orders/:id/shiprocket/push')
+  async pushOrderToShiprocket(
+    @CurrentAdmin() admin: AuthenticatedAdmin,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      courierId?: number;
+      pickupLocation?: string;
+      weightKg?: number;
+      lengthCm?: number;
+      breadthCm?: number;
+      heightCm?: number;
+      assignAwb?: boolean;
+      generateLabel?: boolean;
+      schedulePickup?: boolean;
+    },
+  ) {
+    const data = await this.orders.pushOrderToShiprocket(
+      admin.adminUserId,
+      admin.email,
+      id,
+      body || {},
+    );
+    return { success: true, data };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(AdminAuthGuard)
+  @RequirePermissions(PERMISSIONS.SHIPPING_MANAGE)
+  @Post('admin/shipments/:id/shiprocket/pickup')
+  async shiprocketSchedulePickup(
+    @CurrentAdmin() admin: AuthenticatedAdmin,
+    @Param('id') id: string,
+    @Body() body?: { courierId?: number },
+  ) {
+    const data = await this.orders.shiprocketSchedulePickup(
+      admin.adminUserId,
+      admin.email,
+      id,
+      body?.courierId,
+    );
+    return { success: true, data };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(AdminAuthGuard)
+  @RequirePermissions(PERMISSIONS.SHIPPING_MANAGE)
+  @Post('admin/shipments/:id/shiprocket/label')
+  async shiprocketGenerateLabel(
+    @CurrentAdmin() admin: AuthenticatedAdmin,
+    @Param('id') id: string,
+  ) {
+    const data = await this.orders.shiprocketGenerateLabel(
+      admin.adminUserId,
+      admin.email,
+      id,
+    );
+    return { success: true, data };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(AdminAuthGuard)
+  @RequirePermissions(PERMISSIONS.SHIPPING_MANAGE)
+  @Post('admin/shipments/:id/shiprocket/sync')
+  async shiprocketSyncTracking(@Param('id') id: string) {
+    const data = await this.orders.shiprocketSyncTracking(id);
+    return { success: true, data };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(AdminAuthGuard)
+  @RequirePermissions(PERMISSIONS.SHIPPING_MANAGE)
+  @Post('admin/shipments/:id/shiprocket/cancel')
+  async shiprocketCancelShipment(
+    @CurrentAdmin() admin: AuthenticatedAdmin,
+    @Param('id') id: string,
+  ) {
+    const data = await this.orders.shiprocketCancelShipment(
+      admin.adminUserId,
+      admin.email,
+      id,
     );
     return { success: true, data };
   }

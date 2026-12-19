@@ -1323,17 +1323,22 @@ model ShippingRate {
 }
 
 model Shipment {
-  id             String    @id @default(uuid())
-  orderId        String    @map("order_id")
-  carrierCode    String    @map("carrier_code")
-  trackingNumber String    @unique @map("tracking_number")
-  labelUrl       String?   @map("label_url")
-  manifestRef    String?   @map("manifest_ref")
-  status         String    @default("LABEL_CREATED") // LABEL_CREATED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, EXCEPTION, RTO
-  estimatedAt    DateTime? @map("estimated_at")
-  shippedAt      DateTime? @map("shipped_at")
-  deliveredAt    DateTime? @map("delivered_at")
-  createdAt      DateTime  @default(now()) @map("created_at")
+  id                   String    @id @default(uuid())
+  orderId              String    @map("order_id")
+  carrierCode          String    @map("carrier_code")
+  trackingNumber       String    @unique @map("tracking_number")
+  externalOrderId      String?   @map("external_order_id")
+  externalShipmentId   String?   @map("external_shipment_id")
+  courierName          String?   @map("courier_name")
+  labelUrl             String?   @map("label_url")
+  manifestRef          String?   @map("manifest_ref")
+  status               String    @default("LABEL_CREATED") // LABEL_CREATED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, EXCEPTION, RTO
+  pickupScheduledAt    DateTime? @map("pickup_scheduled_at")
+  providerPayload      Json?     @map("provider_payload")
+  estimatedAt          DateTime? @map("estimated_at")
+  shippedAt            DateTime? @map("shipped_at")
+  deliveredAt          DateTime? @map("delivered_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
 
   order          Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
   items          ShipmentItem[]

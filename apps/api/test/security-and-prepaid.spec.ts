@@ -7,6 +7,7 @@ import {
 } from '@gcp/shared';
 import { CryptoService } from '../src/common/crypto.service';
 import { validateUploadedReviewMedia } from '../src/common/media-upload';
+import { ShiprocketService } from '../src/common/shiprocket.service';
 import {
   getAdminJwtSecret,
   getCustomerJwtSecret,
@@ -260,5 +261,16 @@ describe('Security, Prepaid-Only Rules & RBAC Unit Tests', () => {
         mimetype: 'video/mp4',
       }),
     ).toThrow(/Unsupported file format/i);
+  });
+
+  it('normalizes Shiprocket tracking statuses cleanly into canonical shipment states', () => {
+    const sr = new ShiprocketService({} as any, crypto);
+    expect(sr.mapShiprocketStatus('PICKUP GENERATED')).toBe('PICKED_UP');
+    expect(sr.mapShiprocketStatus('IN TRANSIT')).toBe('IN_TRANSIT');
+    expect(sr.mapShiprocketStatus('OUT FOR DELIVERY')).toBe('OUT_FOR_DELIVERY');
+    expect(sr.mapShiprocketStatus('DELIVERED')).toBe('DELIVERED');
+    expect(sr.mapShiprocketStatus('UNDELIVERED')).toBe('EXCEPTION');
+    expect(sr.mapShiprocketStatus('RTO INITIATED')).toBe('RTO');
+    expect(sr.mapShiprocketStatus('CANCELED')).toBe('CANCELLED');
   });
 });

@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { CryptoService } from './crypto.service';
 import { RedisService } from './redis.service';
 import { AuditService } from './audit.service';
+import { ShiprocketService } from './shiprocket.service';
 import { CsrfGuard } from './csrf.guard';
 import {
   AdminAuthGuard,
@@ -17,6 +18,7 @@ import {
     CryptoService,
     RedisService,
     AuditService,
+    ShiprocketService,
     CsrfGuard,
     CustomerAuthGuard,
     OptionalCustomerAuthGuard,
@@ -27,6 +29,7 @@ import {
     CryptoService,
     RedisService,
     AuditService,
+    ShiprocketService,
     CsrfGuard,
     CustomerAuthGuard,
     OptionalCustomerAuthGuard,

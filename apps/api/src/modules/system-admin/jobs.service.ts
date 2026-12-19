@@ -11,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../common/redis.service';
 import { CryptoService } from '../../common/crypto.service';
 import { AuditService } from '../../common/audit.service';
+import { ShiprocketService } from '../../common/shiprocket.service';
 import { InventoryService } from '../inventory/inventory.service';
 import { getCourierWebhookSecretValue } from '../../common/security-config';
 
@@ -90,6 +91,7 @@ export class JobsService implements OnModuleDestroy {
     private readonly crypto: CryptoService,
     private readonly audit: AuditService,
     private readonly inventory: InventoryService,
+    private readonly shiprocket: ShiprocketService,
   ) {}
 
   async onModuleDestroy() {
@@ -597,31 +599,44 @@ export class JobsService implements OnModuleDestroy {
     carrierCode: string,
     rawBody: string,
     signature: string,
-    payload: {
-      eventId?: string;
-      event?: string;
-      trackingNumber: string;
-      status: string;
-      location?: string;
-      description?: string;
-    },
+    payload: Record<string, any>,
+    apiKeyHeader = '',
   ) {
     const provider = carrierCode.trim().toUpperCase();
     const secret = getCourierWebhookSecretValue(provider);
-    if (!signature || !this.crypto.verifyHmacSha256(rawBody, signature, secret)) {
+    const configuredSrSecret =
+      provider === 'SHIPROCKET'
+        ? await this.shiprocket.getConfiguredWebhookSecret()
+        : null;
+
+    let authorized = Boolean(signature && this.crypto.verifyHmacSha256(rawBody, signature, secret));
+    if (!authorized && provider === 'SHIPROCKET' && configuredSrSecret) {
+      if (signature && this.crypto.verifyHmacSha256(rawBody, signature, configuredSrSecret)) {
+        authorized = true;
+      } else if (apiKeyHeader && apiKeyHeader.trim().length === configuredSrSecret.length) {
+        authorized = crypto.timingSafeEqual(
+          Buffer.from(apiKeyHeader.trim(), 'utf8'),
+          Buffer.from(configuredSrSecret, 'utf8'),
+        );
+      }
+    }
+
+    if (!authorized) {
       await this.prisma.systemLog.create({
         data: {
           level: 'WARN',
           module: 'COURIER_WEBHOOKS',
           message: `Rejected spoofed courier webhook signature for ${provider}`,
-          context: { event: payload?.event, trackingNumber: payload?.trackingNumber },
+          context: { event: payload?.event, trackingNumber: payload?.trackingNumber || payload?.awb },
         },
       });
       throw new ForbiddenException('Courier webhook signature verification failed');
     }
 
+    const normalizedPayload = await this.normalizeCourierPayload(provider, payload);
+
     const eventId =
-      payload.eventId?.trim() ||
+      String(normalizedPayload.eventId || '').trim() ||
       this.crypto.sha256(`${provider}:${rawBody}`);
 
     const existing = await this.prisma.inboundWebhookEvent.findUnique({
@@ -648,13 +663,13 @@ export class JobsService implements OnModuleDestroy {
             eventId,
             signatureValid: true,
             status: 'RECEIVED',
-            payload: payload as any,
+            payload: normalizedPayload as any,
             attempts: 1,
           },
         });
 
     try {
-      const outcome = await this.applyCourierShipmentEvent(provider, payload);
+      const outcome = await this.applyCourierShipmentEvent(provider, normalizedPayload);
       await this.prisma.inboundWebhookEvent.update({
         where: { id: eventRecord.id },
         data: { status: 'PROCESSED', processedAt: new Date(), errorMessage: null },
@@ -676,6 +691,55 @@ export class JobsService implements OnModuleDestroy {
       });
       throw err;
     }
+  }
+
+  private async normalizeCourierPayload(
+    provider: string,
+    payload: Record<string, any>,
+  ): Promise<Record<string, any>> {
+    if (provider !== 'SHIPROCKET' || payload.trackingNumber) {
+      return payload;
+    }
+
+    const awb = payload.awb ? String(payload.awb).trim() : '';
+    let trackingNumber = awb;
+
+    if (!trackingNumber && (payload.shipment_id || payload.sr_order_id || payload.order_id)) {
+      const existingShipment = await this.prisma.shipment.findFirst({
+        where: {
+          carrierCode: 'SHIPROCKET',
+          OR: [
+            ...(payload.shipment_id ? [{ externalShipmentId: String(payload.shipment_id) }] : []),
+            ...(payload.sr_order_id ? [{ externalOrderId: String(payload.sr_order_id) }] : []),
+            ...(payload.order_id ? [{ order: { orderNumber: String(payload.order_id) } }] : []),
+          ],
+        },
+      });
+      if (existingShipment) {
+        trackingNumber = existingShipment.trackingNumber;
+      }
+    }
+
+    const scans: any[] = Array.isArray(payload.scans) ? payload.scans : [];
+    const latestScan = scans.length > 0 ? scans[scans.length - 1] : null;
+    const rawStatus = String(payload.current_status || payload.status || '');
+
+    return {
+      ...payload,
+      eventId:
+        payload.eventId ||
+        (awb && rawStatus
+          ? `sr_${awb}_${rawStatus}_${payload.current_timestamp || latestScan?.date || ''}`
+          : undefined),
+      trackingNumber,
+      status: this.shiprocket.mapShiprocketStatus(rawStatus),
+      location: payload.location || latestScan?.location || payload.etd || 'Shiprocket Network',
+      description:
+        payload.description ||
+        latestScan?.activity ||
+        latestScan?.['sr-status-label'] ||
+        `Shiprocket status: ${rawStatus || 'IN_TRANSIT'}`,
+    };
   }
 
   private async applyCourierShipmentEvent(provider: string, payload: Record<string, any>) {

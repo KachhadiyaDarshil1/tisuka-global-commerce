@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AuditService } from '../../common/audit.service';
+import { ShiprocketService } from '../../common/shiprocket.service';
 import * as crypto from 'crypto';
 
 @Injectable()
@@ -13,6 +14,7 @@ export class OrdersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly shiprocket: ShiprocketService,
   ) {}
 
   evaluateCancellationEligibility(order: {
@@ -905,6 +907,47 @@ export class OrdersService {
     if (country === 'IN' && !/^\d{6}$/.test(clean)) {
       return { serviceable: false, message: 'Please enter a valid 6-digit Indian PIN code' };
     }
+
+    if (country === 'IN') {
+      const srCreds = await this.shiprocket.getCredentials(true);
+      if (srCreds) {
+        const warehouse = await this.prisma.warehouse.findFirst({
+          where: { countryCode: 'IN', isActive: true },
+          orderBy: { isDefault: 'desc' },
+        });
+        const pickupPin = warehouse?.postalCode || '560001';
+        try {
+          const couriers = await this.shiprocket.checkServiceability(srCreds, {
+            pickupPostcode: pickupPin,
+            deliveryPostcode: clean,
+            weightKg: 0.5,
+          });
+          if (couriers.length > 0) {
+            return {
+              serviceable: true,
+              countryCode: country,
+              postalCode: clean,
+              liveShiprocket: true,
+              carriers: couriers.slice(0, 4).map((cr) => cr.courierName),
+              estimatedDays: couriers[0].estimatedDeliveryDays
+                ? `${couriers[0].estimatedDeliveryDays} business days (Est. ${couriers[0].etd || 'Soon'})`
+                : '2–5 business days',
+              prepaidOnly: true,
+            };
+          }
+          return {
+            serviceable: false,
+            countryCode: country,
+            postalCode: clean,
+            liveShiprocket: true,
+            message: `PIN ${clean} is currently non-serviceable via Shiprocket couriers.`,
+          };
+        } catch {
+          // Graceful fallback to configured domestic carriers if Shiprocket API is unreachable
+        }
+      }
+    }
+
     return {
       serviceable: true,
       countryCode: country,
@@ -1027,8 +1070,21 @@ export class OrdersService {
     adminId: string,
     actorEmail: string,
     orderId: string,
-    body: { carrierCode: string; trackingNumber?: string },
+    body: { carrierCode: string; trackingNumber?: string; manualOnly?: boolean },
   ) {
+    const carrierCode = (body.carrierCode || 'SHIPROCKET').trim().toUpperCase();
+    if (carrierCode === 'SHIPROCKET' && !body.trackingNumber?.trim() && !body.manualOnly) {
+      const srCreds = await this.shiprocket.getCredentials(true);
+      if (srCreds) {
+        return this.pushOrderToShiprocket(adminId, actorEmail, orderId, {});
+      }
+      if (process.env.NODE_ENV === 'production') {
+        throw new BadRequestException(
+          'Shiprocket Logistics integration is not connected yet. Configure and Test & Enable Shiprocket in Seller Hub -> Payment & App Setup (/admin/integrations), or enter a manual tracking number.',
+        );
+      }
+    }
+
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: { items: true },
@@ -1037,13 +1093,13 @@ export class OrdersService {
 
     const trackingNumber =
       body.trackingNumber?.trim() ||
-      `AWB-${body.carrierCode.slice(0, 3).toUpperCase()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      `AWB-${carrierCode.slice(0, 3).toUpperCase()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
     const shipment = await this.prisma.$transaction(async (tx) => {
       const sh = await tx.shipment.create({
         data: {
           orderId: order.id,
-          carrierCode: body.carrierCode,
+          carrierCode,
           trackingNumber,
           manifestRef: `MAN-${Date.now()}`,
           labelUrl: `/api/v1/orders/${order.orderNumber}/label/${trackingNumber}`,
@@ -1059,7 +1115,7 @@ export class OrdersService {
             create: {
               status: 'LABEL_CREATED',
               location: 'Bengaluru Flagship Hub',
-              description: `Prepaid shipment manifest generated with ${body.carrierCode}`,
+              description: `Prepaid shipment manifest generated with ${carrierCode}`,
             },
           },
         },
@@ -1074,7 +1130,7 @@ export class OrdersService {
         data: {
           orderId: order.id,
           status: 'PACKED',
-          comment: `Shipment ${trackingNumber} created via ${body.carrierCode}`,
+          comment: `Shipment ${trackingNumber} created via ${carrierCode}`,
           actorId: adminId,
         },
       });
@@ -1091,5 +1147,522 @@ export class OrdersService {
     });
 
     return shipment;
+  }
+
+  // ==================== SHIPROCKET PUSH & FULFILLMENT ====================
+
+  async getShiprocketCourierOptionsForOrder(orderId: string, weightKgOverride?: number) {
+    const creds = await this.shiprocket.getCredentials(true);
+    if (!creds) {
+      throw new BadRequestException(
+        'Shiprocket is not connected. Save credentials and Test & Enable Shiprocket in /admin/integrations first.',
+      );
+    }
+
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: {
+        addresses: true,
+        items: { include: { product: { select: { weightGrams: true } } } },
+      },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+
+    const shippingAddr =
+      order.addresses.find((a) => a.type === 'SHIPPING') || order.addresses[0];
+    if (!shippingAddr?.postalCode) {
+      throw new BadRequestException('Order shipping address postal code is missing');
+    }
+
+    const warehouse = await this.prisma.warehouse.findFirst({
+      where: { countryCode: order.countryCode || 'IN', isActive: true },
+      orderBy: { isDefault: 'desc' },
+    });
+    const pickupPostcode = warehouse?.postalCode || '560001';
+
+    const computedGrams = order.items.reduce(
+      (sum, it) => sum + Math.max(100, it.product?.weightGrams || 250) * it.quantity,
+      0,
+    );
+    const weightKg = Math.max(
+      0.1,
+      weightKgOverride || Number((computedGrams / 1000).toFixed(2)),
+    );
+
+    const couriers = await this.shiprocket.checkServiceability(creds, {
+      pickupPostcode,
+      deliveryPostcode: shippingAddr.postalCode,
+      weightKg,
+    });
+
+    return {
+      orderNumber: order.orderNumber,
+      pickupLocation: creds.pickupLocation,
+      pickupPostcode,
+      deliveryPostcode: shippingAddr.postalCode,
+      weightKg,
+      couriers,
+    };
+  }
+
+  async pushOrderToShiprocket(
+    adminId: string,
+    actorEmail: string,
+    orderId: string,
+    body: {
+      courierId?: number;
+      pickupLocation?: string;
+      weightKg?: number;
+      lengthCm?: number;
+      breadthCm?: number;
+      heightCm?: number;
+      assignAwb?: boolean;
+      generateLabel?: boolean;
+      schedulePickup?: boolean;
+    },
+  ) {
+    const creds = await this.shiprocket.getCredentials(true);
+    if (!creds) {
+      throw new BadRequestException(
+        'Shiprocket is not connected. Configure and Test & Enable Shiprocket in /admin/integrations first.',
+      );
+    }
+
+    const order = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      include: {
+        user: { select: { email: true, phone: true } },
+        addresses: true,
+        items: { include: { product: { select: { weightGrams: true } } } },
+        shipments: true,
+      },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.paymentStatus !== 'PAID') {
+      throw new BadRequestException(
+        '100% Prepaid Policy: Only PAID orders can be pushed to Shiprocket.',
+      );
+    }
+
+    const activeSr = order.shipments.find(
+      (s) => s.carrierCode === 'SHIPROCKET' && s.status !== 'CANCELLED' && s.externalShipmentId,
+    );
+    if (activeSr) {
+      throw new ConflictException(
+        `Order already pushed to Shiprocket (Shipment ${activeSr.externalShipmentId} / ${activeSr.trackingNumber})`,
+      );
+    }
+
+    const shippingAddr =
+      order.addresses.find((a) => a.type === 'SHIPPING') || order.addresses[0];
+    const billingAddr =
+      order.addresses.find((a) => a.type === 'BILLING') || shippingAddr;
+    if (!shippingAddr) {
+      throw new BadRequestException('Order does not have a shipping address');
+    }
+
+    const nameParts = (shippingAddr.fullName || 'Tisuka Customer').trim().split(/\s+/);
+    const firstName = nameParts[0] || 'Customer';
+    const lastName = nameParts.slice(1).join(' ') || 'Buyer';
+
+    const computedGrams = order.items.reduce(
+      (sum, it) => sum + Math.max(100, it.product?.weightGrams || 250) * it.quantity,
+      0,
+    );
+    const weightKg = Math.max(
+      0.1,
+      Number(body.weightKg || (computedGrams / 1000).toFixed(2)),
+    );
+    const cleanPhone = (shippingAddr.phone || order.user?.phone || '9999999999')
+      .replace(/[^\d]/g, '')
+      .slice(-10)
+      .padStart(10, '9');
+
+    const dt = order.placedAt || new Date();
+    const orderDate = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')} ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+
+    const adhocPayload = {
+      order_id: order.orderNumber,
+      order_date: orderDate,
+      pickup_location: (body.pickupLocation || creds.pickupLocation || 'Primary').trim(),
+      billing_customer_name: firstName,
+      billing_last_name: lastName,
+      billing_address: billingAddr?.addressLine1 || shippingAddr.addressLine1,
+      billing_address_2: billingAddr?.addressLine2 || shippingAddr.addressLine2 || '',
+      billing_city: billingAddr?.city || shippingAddr.city,
+      billing_pincode: billingAddr?.postalCode || shippingAddr.postalCode,
+      billing_state: billingAddr?.state || shippingAddr.state,
+      billing_country: (billingAddr?.countryCode || shippingAddr.countryCode) === 'IN' ? 'India' : (billingAddr?.countryCode || 'India'),
+      billing_email: order.user?.email || 'orders@tisuka.store',
+      billing_phone: cleanPhone,
+      shipping_is_billing: true,
+      order_items: order.items.map((it) => ({
+        name: it.productName.slice(0, 120),
+        sku: (it.sku || it.productId).slice(0, 50),
+        units: it.quantity,
+        selling_price: Number(it.unitPrice),
+        discount: 0,
+        tax: Number(it.taxRate || 0),
+      })),
+      payment_method: 'Prepaid',
+      shipping_charges: Number(order.shippingAmount || 0),
+      total_discount: Number(order.discountAmount || 0),
+      sub_total: Number(order.subtotal),
+      length: Math.max(1, Number(body.lengthCm || 20)),
+      breadth: Math.max(1, Number(body.breadthCm || 15)),
+      height: Math.max(1, Number(body.heightCm || 10)),
+      weight: weightKg,
+    };
+
+    const createdSr = await this.shiprocket.createAdhocOrder(creds, adhocPayload);
+    const extOrderId = String(createdSr.order_id);
+    const extShipmentId = String(createdSr.shipment_id);
+
+    let awbCode = createdSr.awb_code ? String(createdSr.awb_code) : '';
+    let courierName = createdSr.courier_name ? String(createdSr.courier_name) : '';
+    let awbNotice: string | null = null;
+
+    if (!awbCode && body.assignAwb !== false && extShipmentId) {
+      try {
+        const awbRes = await this.shiprocket.assignAwb(creds, extShipmentId, body.courierId);
+        if (awbRes.awbCode) awbCode = awbRes.awbCode;
+        if (awbRes.courierName) courierName = awbRes.courierName;
+        if (!awbRes.assigned && awbRes.message) awbNotice = String(awbRes.message);
+      } catch (err: any) {
+        awbNotice = err?.message || 'AWB not yet assigned (order created in Shiprocket)';
+      }
+    }
+
+    let pdfLabelUrl: string | null = null;
+    let manifestRef: string | null = null;
+    if (awbCode && body.generateLabel !== false) {
+      try {
+        const lbl = await this.shiprocket.generateLabel(creds, extShipmentId);
+        pdfLabelUrl = lbl.labelUrl;
+      } catch {
+        // non-fatal: label can be generated separately
+      }
+    }
+
+    let pickupAt: Date | null = null;
+    let pickupMsg: string | null = null;
+    if (awbCode && body.schedulePickup) {
+      try {
+        const pk = await this.shiprocket.schedulePickup(creds, extShipmentId);
+        if (pk.pickupStatus) pickupAt = new Date();
+        pickupMsg = pk.message;
+      } catch (err: any) {
+        pickupMsg = err?.message || null;
+      }
+    }
+
+    const trackingNumber = awbCode || `SR-ORD-${extOrderId}`;
+    const initialStatus = awbCode ? 'LABEL_CREATED' : 'PUSHED_TO_SHIPROCKET';
+
+    const shipment = await this.prisma.$transaction(async (tx) => {
+      const sh = await tx.shipment.create({
+        data: {
+          orderId: order.id,
+          carrierCode: 'SHIPROCKET',
+          trackingNumber,
+          externalOrderId: extOrderId,
+          externalShipmentId: extShipmentId,
+          courierName: courierName || 'Shiprocket Courier',
+          manifestRef: manifestRef || `SR-${extOrderId}`,
+          labelUrl: pdfLabelUrl || `/api/v1/orders/${order.orderNumber}/label/${trackingNumber}`,
+          status: initialStatus,
+          pickupScheduledAt: pickupAt,
+          providerPayload: {
+            shiprocketOrderId: extOrderId,
+            shiprocketShipmentId: extShipmentId,
+            courierName: courierName || null,
+            pdfLabelUrl,
+            awbNotice,
+            pickupMsg,
+          },
+          estimatedAt: new Date(Date.now() + 4 * 24 * 60 * 60 * 1000),
+          items: {
+            create: order.items.map((it) => ({
+              orderItemId: it.id,
+              quantity: it.quantity,
+            })),
+          },
+          trackingEvents: {
+            create: {
+              status: initialStatus,
+              location: creds.pickupLocation,
+              description: awbCode
+                ? `Order pushed to Shiprocket (#${extOrderId}) • AWB ${awbCode}${courierName ? ` (${courierName})` : ''}`
+                : `Order pushed to Shiprocket (#${extOrderId}, Shipment #${extShipmentId})${awbNotice ? ` — ${awbNotice}` : ''}`,
+            },
+          },
+        },
+        include: { trackingEvents: true },
+      });
+
+      await tx.order.update({
+        where: { id: order.id },
+        data: { status: 'PACKED' },
+      });
+      await tx.orderStatusHistory.create({
+        data: {
+          orderId: order.id,
+          status: 'PACKED',
+          comment: `Pushed to Shiprocket (Order ${extOrderId}, AWB ${trackingNumber})`,
+          actorId: adminId,
+        },
+      });
+      return sh;
+    });
+
+    await this.audit.log({
+      adminUserId: adminId,
+      actorEmail,
+      action: 'SHIPROCKET_ORDER_PUSHED',
+      resource: 'shipments',
+      resourceId: shipment.id,
+      afterData: {
+        orderNumber: order.orderNumber,
+        externalOrderId: extOrderId,
+        externalShipmentId: extShipmentId,
+        awbCode: trackingNumber,
+        courierName,
+      },
+    });
+
+    return shipment;
+  }
+
+  async shiprocketSchedulePickup(
+    adminId: string,
+    actorEmail: string,
+    shipmentId: string,
+    courierId?: number,
+  ) {
+    const creds = await this.shiprocket.getCredentials(true);
+    if (!creds) throw new BadRequestException('Shiprocket is not connected');
+
+    const shipment = await this.prisma.shipment.findUnique({
+      where: { id: shipmentId },
+      include: { order: true },
+    });
+    if (!shipment || !shipment.externalShipmentId) {
+      throw new BadRequestException('Shipment has not been pushed to Shiprocket yet');
+    }
+
+    let awbCode = shipment.trackingNumber;
+    let courierName = shipment.courierName || '';
+
+    if (awbCode.startsWith('SR-ORD-')) {
+      const awbRes = await this.shiprocket.assignAwb(creds, shipment.externalShipmentId, courierId);
+      if (!awbRes.awbCode) {
+        throw new BadRequestException(awbRes.message || 'Unable to assign Shiprocket AWB');
+      }
+      awbCode = awbRes.awbCode;
+      courierName = awbRes.courierName || courierName;
+    }
+
+    const pickupRes = await this.shiprocket.schedulePickup(creds, shipment.externalShipmentId);
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const sh = await tx.shipment.update({
+        where: { id: shipment.id },
+        data: {
+          trackingNumber: awbCode,
+          courierName: courierName || shipment.courierName,
+          pickupScheduledAt: new Date(),
+          status: 'PICKUP_SCHEDULED',
+          providerPayload: {
+            ...((shipment.providerPayload as Record<string, any> | null) || {}),
+            pickupScheduledDate: pickupRes.pickupScheduledDate,
+            pickupTokenNumber: pickupRes.pickupTokenNumber,
+          },
+        },
+      });
+      await tx.trackingEvent.create({
+        data: {
+          shipmentId: shipment.id,
+          status: 'PICKUP_SCHEDULED',
+          location: creds.pickupLocation,
+          description: `Shiprocket pickup scheduled (${pickupRes.pickupTokenNumber || 'Requested'})`,
+        },
+      });
+      return sh;
+    });
+
+    await this.audit.log({
+      adminUserId: adminId,
+      actorEmail,
+      action: 'SHIPROCKET_PICKUP_SCHEDULED',
+      resource: 'shipments',
+      resourceId: shipment.id,
+      afterData: { awbCode, pickupTokenNumber: pickupRes.pickupTokenNumber },
+    });
+
+    return updated;
+  }
+
+  async shiprocketGenerateLabel(adminId: string, actorEmail: string, shipmentId: string) {
+    const creds = await this.shiprocket.getCredentials(true);
+    if (!creds) throw new BadRequestException('Shiprocket is not connected');
+
+    const shipment = await this.prisma.shipment.findUnique({ where: { id: shipmentId } });
+    if (!shipment || !shipment.externalShipmentId) {
+      throw new BadRequestException('Shipment has not been pushed to Shiprocket yet');
+    }
+
+    const lbl = await this.shiprocket.generateLabel(creds, shipment.externalShipmentId);
+    let manifestUrl: string | null = null;
+    try {
+      const man = await this.shiprocket.generateManifest(creds, [shipment.externalShipmentId]);
+      manifestUrl = man.manifestUrl;
+    } catch {
+      // optional if pickup not yet scheduled
+    }
+
+    const updated = await this.prisma.shipment.update({
+      where: { id: shipment.id },
+      data: {
+        labelUrl: lbl.labelUrl || shipment.labelUrl,
+        providerPayload: {
+          ...((shipment.providerPayload as Record<string, any> | null) || {}),
+          pdfLabelUrl: lbl.labelUrl,
+          manifestUrl,
+        },
+      },
+    });
+
+    await this.audit.log({
+      adminUserId: adminId,
+      actorEmail,
+      action: 'SHIPROCKET_LABEL_GENERATED',
+      resource: 'shipments',
+      resourceId: shipment.id,
+    });
+
+    return {
+      shipment: updated,
+      labelUrl: lbl.labelUrl,
+      manifestUrl,
+    };
+  }
+
+  async shiprocketSyncTracking(shipmentId: string) {
+    const creds = await this.shiprocket.getCredentials(true);
+    if (!creds) throw new BadRequestException('Shiprocket is not connected');
+
+    const shipment = await this.prisma.shipment.findUnique({
+      where: { id: shipmentId },
+      include: { order: true, trackingEvents: true },
+    });
+    if (!shipment || (!shipment.externalShipmentId && !shipment.trackingNumber)) {
+      throw new BadRequestException('Shipment has no Shiprocket tracking reference');
+    }
+
+    const tracked = await this.shiprocket.trackShipment(creds, {
+      awb: shipment.trackingNumber,
+      externalShipmentId: shipment.externalShipmentId,
+    });
+
+    const existingDescSet = new Set(
+      shipment.trackingEvents.map((e) => `${e.status}:${e.description}`),
+    );
+    const newScans = tracked.scans.filter(
+      (s) => !existingDescSet.has(`${s.status}:${s.description}`),
+    );
+
+    const nextOrderStatus =
+      tracked.canonicalStatus === 'DELIVERED'
+        ? 'DELIVERED'
+        : ['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY'].includes(tracked.canonicalStatus)
+          ? 'SHIPPED'
+          : tracked.canonicalStatus === 'RTO'
+            ? 'RETURN_TO_ORIGIN'
+            : shipment.order.status;
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      for (const scan of newScans.slice(0, 15)) {
+        await tx.trackingEvent.create({
+          data: {
+            shipmentId: shipment.id,
+            status: scan.status,
+            location: scan.location || 'Shiprocket Hub',
+            description: scan.description,
+            occurredAt: scan.occurredAt,
+          },
+        });
+      }
+
+      const sh = await tx.shipment.update({
+        where: { id: shipment.id },
+        data: {
+          status: tracked.canonicalStatus,
+          ...(tracked.canonicalStatus === 'IN_TRANSIT' && !shipment.shippedAt
+            ? { shippedAt: new Date() }
+            : {}),
+          ...(tracked.canonicalStatus === 'DELIVERED' ? { deliveredAt: new Date() } : {}),
+          providerPayload: {
+            ...((shipment.providerPayload as Record<string, any> | null) || {}),
+            lastSyncedAt: new Date().toISOString(),
+            rawShiprocketStatus: tracked.rawStatus,
+          },
+        },
+        include: { trackingEvents: { orderBy: { occurredAt: 'desc' } } },
+      });
+
+      if (nextOrderStatus !== shipment.order.status) {
+        await tx.order.update({
+          where: { id: shipment.orderId },
+          data: { status: nextOrderStatus },
+        });
+        await tx.orderStatusHistory.create({
+          data: {
+            orderId: shipment.orderId,
+            status: nextOrderStatus,
+            comment: `Synced from Shiprocket: ${tracked.rawStatus}`,
+          },
+        });
+      }
+      return sh;
+    });
+
+    return updated;
+  }
+
+  async shiprocketCancelShipment(adminId: string, actorEmail: string, shipmentId: string) {
+    const creds = await this.shiprocket.getCredentials(true);
+    if (!creds) throw new BadRequestException('Shiprocket is not connected');
+
+    const shipment = await this.prisma.shipment.findUnique({ where: { id: shipmentId } });
+    if (!shipment || !shipment.externalOrderId) {
+      throw new BadRequestException('Shipment does not have a Shiprocket order ID');
+    }
+
+    await this.shiprocket.cancelOrders(creds, [shipment.externalOrderId]);
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const sh = await tx.shipment.update({
+        where: { id: shipment.id },
+        data: { status: 'CANCELLED' },
+      });
+      await tx.trackingEvent.create({
+        data: {
+          shipmentId: shipment.id,
+          status: 'CANCELLED',
+          location: creds.pickupLocation,
+          description: `Cancelled Shiprocket Order #${shipment.externalOrderId}`,
+        },
+      });
+      return sh;
+    });
+
+    await this.audit.log({
+      adminUserId: adminId,
+      actorEmail,
+      action: 'SHIPROCKET_SHIPMENT_CANCELLED',
+      resource: 'shipments',
+      resourceId: shipment.id,
+    });
+
+    return updated;
   }
 }

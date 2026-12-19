@@ -2415,4 +2415,58 @@ describe('Enterprise E-Commerce E2E API & Security Verification', () => {
     const adminDay1 = adminRevs.body.data.find((r: any) => r.id === r1.body.data.id);
     expect(adminDay1.media.length).toBe(2);
   });
+
+  it('enforces Shiprocket credential checks, push prerequisites, and webhook verification', async () => {
+    // 1. Enabling SHIPROCKET without credentials fails safely (400)
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/integrations/SHIPROCKET/toggle')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ enable: true })
+      .expect(400);
+
+    // 2. Pushing an order to Shiprocket when disconnected fails safely without faking an AWB
+    await request(app.getHttpServer())
+      .post(`/api/v1/admin/orders/${orderId}/shiprocket/push`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ weightKg: 0.5 })
+      .expect(400);
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/admin/orders/${orderId}/shiprocket/couriers`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(400);
+
+    // 3. Rejects spoofed Shiprocket webhooks missing valid x-api-key or HMAC signature
+    await request(app.getHttpServer())
+      .post('/api/v1/shipping/webhook/shiprocket')
+      .set('x-api-key', 'wrong-shiprocket-token')
+      .send({
+        awb: 'SR-FAKE-123',
+        current_status: 'IN TRANSIT',
+      })
+      .expect(403);
+
+    // 4. Accepts valid signed Shiprocket webhook & updates shipment tracking cleanly
+    const targetSh = await prisma.shipment.findFirst({ where: { orderId } });
+    if (targetSh) {
+      const srPayload = {
+        awb: targetSh.trackingNumber,
+        current_status: 'OUT FOR DELIVERY',
+        scans: [
+          {
+            location: 'Delhi Hub',
+            activity: 'Out for Delivery with Shiprocket Express',
+            date: new Date().toISOString(),
+          },
+        ],
+      };
+      const whRes = await request(app.getHttpServer())
+        .post('/api/v1/shipping/webhook/shiprocket')
+        .set('x-webhook-signature', signCourierWebhook('SHIPROCKET', srPayload))
+        .send(srPayload)
+        .expect(201);
+      expect(whRes.body.data.status).toBe('PROCESSED');
+      expect(whRes.body.data.shipmentStatus).toBe('OUT_FOR_DELIVERY');
+    }
+  });
 });

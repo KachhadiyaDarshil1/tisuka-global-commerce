@@ -1390,9 +1390,11 @@ export function IntegrationsAdminModule() {
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
   const [webhookSecret, setWebhookSecret] = useState('');
+  const [pickupLocation, setPickupLocation] = useState('');
   const [savingCreds, setSavingCreds] = useState(false);
   const [errMsg, setErrMsg] = useState('');
   const [copiedWh, setCopiedWh] = useState(false);
+  const [copiedSrWh, setCopiedSrWh] = useState(false);
   const [whName, setWhName] = useState('');
   const [whUrl, setWhUrl] = useState('');
   const [msg, setMsg] = useState('');
@@ -1401,6 +1403,10 @@ export function IntegrationsAdminModule() {
     typeof window !== 'undefined'
       ? `${window.location.origin}/api/v1/payments/webhook/razorpay`
       : 'https://tisuka.store/api/v1/payments/webhook/razorpay';
+  const shiprocketWebhookUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/api/v1/shipping/webhook/shiprocket`
+      : 'https://tisuka.store/api/v1/shipping/webhook/shiprocket';
 
   const load = () => {
     apiRequest('/admin/integrations', { isAdmin: true }).then(setData).catch(() => undefined);
@@ -1434,6 +1440,29 @@ export function IntegrationsAdminModule() {
           <li>In Razorpay &rarr; <strong>Webhooks</strong>, add <code className="bg-white px-1.5 py-0.5 rounded break-all">{razorpayWebhookUrl}</code> for <code className="bg-white px-1 rounded">payment.captured</code>, <code className="bg-white px-1 rounded">payment.failed</code>, <code className="bg-white px-1 rounded">order.paid</code>, and <code className="bg-white px-1 rounded">refund.processed</code>, and save the Webhook Secret below.</li>
         </ol>
       </div>
+      <div className="rounded-2xl bg-sky-50/70 border border-sky-200 p-4 text-xs text-slate-700 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-bold text-sky-900">Shiprocket Logistics Push Setup (Prepaid Shipping &amp; AWB)</p>
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                navigator.clipboard.writeText(shiprocketWebhookUrl);
+                setCopiedSrWh(true);
+                setTimeout(() => setCopiedSrWh(false), 2000);
+              }
+            }}
+            className="rounded-lg bg-white border border-sky-300 px-3 py-1 font-semibold text-sky-900 hover:bg-sky-100"
+          >
+            {copiedSrWh ? 'Copied Shiprocket Webhook!' : 'Copy Shiprocket Webhook URL'}
+          </button>
+        </div>
+        <ol className="list-decimal pl-4 space-y-1 text-[11px] text-slate-600">
+          <li>In Shiprocket Dashboard &rarr; <strong>Settings &rarr; API &rarr; Configure API User</strong>, create an API User Email &amp; Password (different from your main dashboard login).</li>
+          <li>Click <strong>Configure Keys</strong> on <strong>Shiprocket Logistics</strong> below, enter API User Email, Password, your Shiprocket Pickup Location nickname (e.g. <code className="bg-white px-1 rounded">Primary</code>), and save.</li>
+          <li>Click <strong>Test &amp; Enable</strong> to verify authentication &amp; sync your Pickup Locations. In Shiprocket Webhooks, point tracking updates to <code className="bg-white px-1.5 py-0.5 rounded break-all">{shiprocketWebhookUrl}</code> with your optional <code className="bg-white px-1 rounded">x-api-key</code> Webhook Secret.</li>
+        </ol>
+      </div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {data.integrations.map((integ: any) => (
           <div key={integ.id} className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 text-xs">
@@ -1454,6 +1483,7 @@ export function IntegrationsAdminModule() {
                   setApiKey('');
                   setApiSecret('');
                   setWebhookSecret('');
+                  setPickupLocation('');
                   setErrMsg('');
                 }}
                 className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold"
@@ -1501,6 +1531,9 @@ export function IntegrationsAdminModule() {
               if (webhookSecret.trim()) {
                 credentials.webhookSecret = webhookSecret.trim();
               }
+              if (pickupLocation.trim()) {
+                credentials.pickupLocation = pickupLocation.trim();
+              }
               await apiRequest(`/admin/integrations/${selectedCode}/credentials`, {
                 method: 'PUT',
                 isAdmin: true,
@@ -1509,6 +1542,7 @@ export function IntegrationsAdminModule() {
               setApiKey('');
               setApiSecret('');
               setWebhookSecret('');
+              setPickupLocation('');
               setSelectedCode('');
               setMsg(`Encrypted AES-256-GCM credentials saved for ${selectedCode}. Click "Test & Enable" to activate.`);
               load();
@@ -1537,7 +1571,13 @@ export function IntegrationsAdminModule() {
           </div>
           <input
             required
-            placeholder={selectedCode === 'RAZORPAY' ? 'Razorpay Key ID (rzp_test_... or rzp_live_...)' : 'API Key / Client ID'}
+            placeholder={
+              selectedCode === 'RAZORPAY'
+                ? 'Razorpay Key ID (rzp_test_... or rzp_live_...)'
+                : selectedCode === 'SHIPROCKET'
+                  ? 'Shiprocket API User Email'
+                  : 'API Key / Client ID'
+            }
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             className="w-full rounded-lg border border-slate-300 px-3 py-2"
@@ -1545,15 +1585,33 @@ export function IntegrationsAdminModule() {
           <input
             required
             type="password"
-            placeholder={selectedCode === 'RAZORPAY' ? 'Razorpay Key Secret' : 'API Secret / Signing Key'}
+            placeholder={
+              selectedCode === 'RAZORPAY'
+                ? 'Razorpay Key Secret'
+                : selectedCode === 'SHIPROCKET'
+                  ? 'Shiprocket API User Password'
+                  : 'API Secret / Signing Key'
+            }
             value={apiSecret}
             onChange={(e) => setApiSecret(e.target.value)}
             className="w-full rounded-lg border border-slate-300 px-3 py-2"
           />
-          {selectedCode === 'RAZORPAY' && (
+          {selectedCode === 'SHIPROCKET' && (
+            <input
+              placeholder="Shiprocket Pickup Location Nickname (Optional, default: Primary)"
+              value={pickupLocation}
+              onChange={(e) => setPickupLocation(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2"
+            />
+          )}
+          {(selectedCode === 'RAZORPAY' || selectedCode === 'SHIPROCKET') && (
             <input
               type="password"
-              placeholder="Razorpay Webhook Secret (Optional, recommended for live webhooks)"
+              placeholder={
+                selectedCode === 'SHIPROCKET'
+                  ? 'Shiprocket Webhook Security Token / x-api-key (Optional)'
+                  : 'Razorpay Webhook Secret (Optional, recommended for live webhooks)'
+              }
               value={webhookSecret}
               onChange={(e) => setWebhookSecret(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2"

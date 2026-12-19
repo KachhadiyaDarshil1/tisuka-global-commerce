@@ -11,6 +11,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { CryptoService } from '../../common/crypto.service';
 import { AuditService } from '../../common/audit.service';
 import { RedisService } from '../../common/redis.service';
+import { ShiprocketService } from '../../common/shiprocket.service';
 import { InventoryService } from '../inventory/inventory.service';
 
 @Injectable()
@@ -21,6 +22,7 @@ export class SystemAdminService {
     private readonly audit: AuditService,
     private readonly redis: RedisService,
     private readonly inventory: InventoryService,
+    private readonly shiprocket: ShiprocketService,
   ) {}
 
   async getDashboardAnalytics(days = 30) {
@@ -738,6 +740,65 @@ export class SystemAdminService {
           data: { isActive: true },
         })
         .catch(() => undefined);
+    }
+
+    if (enable && integration.code === 'SHIPROCKET') {
+      const apiKeyCred = integration.credentials.find((c) => c.keyName === 'apiKey');
+      const apiSecretCred = integration.credentials.find((c) => c.keyName === 'apiSecret');
+      const pickupCred = integration.credentials.find((c) => c.keyName === 'pickupLocation');
+      const email = apiKeyCred ? this.crypto.decryptSecret(apiKeyCred.encryptedVal).trim() : '';
+      const password = apiSecretCred
+        ? this.crypto.decryptSecret(apiSecretCred.encryptedVal).trim()
+        : '';
+
+      if (!email || !password) {
+        throw new BadRequestException(
+          'Shiprocket requires both API User Email (apiKey) and API User Password (apiSecret).',
+        );
+      }
+
+      try {
+        const testRes = await this.shiprocket.testConnectionWithCreds({ email, password });
+        const customPickup = pickupCred
+          ? this.crypto.decryptSecret(pickupCred.encryptedVal).trim()
+          : '';
+        const resolvedPickup =
+          customPickup ||
+          testRes.pickupLocations[0]?.name ||
+          (integration.config as any)?.pickupLocation ||
+          'Primary';
+
+        await this.prisma.integration.update({
+          where: { id: integration.id },
+          data: {
+            config: {
+              ...((integration.config as Record<string, any> | null) || {}),
+              pickupLocation: resolvedPickup,
+              pickupLocations: testRes.pickupLocations,
+            },
+          },
+        });
+
+        await this.prisma.shippingCarrier
+          .updateMany({
+            where: { code: 'SHIPROCKET' },
+            data: { isActive: true },
+          })
+          .catch(() => undefined);
+      } catch (err: any) {
+        await this.prisma.integration.update({
+          where: { id: integration.id },
+          data: {
+            isEnabled: false,
+            status: 'ERROR',
+            lastTestedAt: new Date(),
+            lastError: err?.message || 'Shiprocket connection test failed',
+          },
+        });
+        throw new BadRequestException(
+          err?.message || 'Shiprocket connection test failed',
+        );
+      }
     }
 
     return this.prisma.integration.update({

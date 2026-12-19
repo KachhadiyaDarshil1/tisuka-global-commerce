@@ -268,11 +268,16 @@ async function ensureRemoteDatabaseInitialized() {
       const reviewMediaTbl = await prisma.$queryRawUnsafe(
         "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'product_review_media' LIMIT 1",
       );
+      const shiprocketCol = await prisma.$queryRawUnsafe(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'shipments' AND column_name = 'external_shipment_id' LIMIT 1",
+      );
       if (
         !Array.isArray(cols) ||
         cols.length === 0 ||
         !Array.isArray(reviewMediaTbl) ||
-        reviewMediaTbl.length === 0
+        reviewMediaTbl.length === 0 ||
+        !Array.isArray(shiprocketCol) ||
+        shiprocketCol.length === 0
       ) {
         needsSchemaSync = true;
       }
