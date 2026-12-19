@@ -20,9 +20,41 @@ export default function AdminDashboardPage() {
 
   return (
     <AdminShell
-      title="Executive Command Dashboard"
-      subtitle="Live metrics computed directly from PostgreSQL transactions, orders, and inventory."
+      title="Store Overview"
+      subtitle="Live sales, orders, inventory, and quick actions for Tisuka."
     >
+      {/* Quick Daily Actions */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Link
+          href="/admin/products"
+          className="rounded-xl border border-slate-200 bg-white p-4 hover:border-[#9f2089] transition-colors"
+        >
+          <p className="text-xs font-bold text-[#9f2089]">+ Add / Manage Products</p>
+          <p className="mt-1 text-xs text-slate-500">Upload photos, pricing & stock</p>
+        </Link>
+        <Link
+          href="/admin/orders"
+          className="rounded-xl border border-slate-200 bg-white p-4 hover:border-[#9f2089] transition-colors"
+        >
+          <p className="text-xs font-bold text-slate-900">Manage Prepaid Orders</p>
+          <p className="mt-1 text-xs text-slate-500">Verify payments, pack & ship</p>
+        </Link>
+        <Link
+          href="/admin/builder"
+          className="rounded-xl border border-slate-200 bg-white p-4 hover:border-[#9f2089] transition-colors"
+        >
+          <p className="text-xs font-bold text-slate-900">Customize Storefront</p>
+          <p className="mt-1 text-xs text-slate-500">Banners, sections, theme & menus</p>
+        </Link>
+        <Link
+          href="/admin/integrations"
+          className="rounded-xl border border-slate-200 bg-white p-4 hover:border-[#9f2089] transition-colors"
+        >
+          <p className="text-xs font-bold text-slate-900">Payments & Shipping</p>
+          <p className="mt-1 text-xs text-slate-500">Connect Razorpay, Stripe, couriers</p>
+        </Link>
+      </div>
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-2">
           {[7, 30, 90].map((d) => (
@@ -41,11 +73,11 @@ export default function AdminDashboardPage() {
           ))}
         </div>
         <div className="flex gap-2 text-xs">
-          <Link href="/admin/builder" className="rounded-lg bg-amber-600 px-3.5 py-1.5 font-semibold text-white">
-            Open Visual Website Builder
+          <Link href="/admin/seo" className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50">
+            SEO Centre
           </Link>
-          <Link href="/admin/seo" className="rounded-lg bg-slate-900 px-3.5 py-1.5 font-semibold text-white">
-            SEO Command Centre
+          <Link href="/admin/reports" className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50">
+            Reports
           </Link>
         </div>
       </div>

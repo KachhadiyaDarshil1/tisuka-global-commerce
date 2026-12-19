@@ -44,48 +44,61 @@ import {
   LogOut,
   Menu,
   X,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { PERMISSIONS } from '@gcp/shared';
 import { apiRequest } from '@/lib/api';
 
 export const ADMIN_NAV_ITEMS = [
-  { key: 'dashboard', href: '/admin', label: '1. Dashboard', icon: LayoutDashboard, perm: PERMISSIONS.DASHBOARD_VIEW },
-  { key: 'website', href: '/admin/website', label: '2. Website Management', icon: Globe, perm: PERMISSIONS.WEBSITE_VIEW },
-  { key: 'builder', href: '/admin/builder', label: '3. Visual Website Builder', icon: Paintbrush, perm: PERMISSIONS.WEBSITE_EDIT },
-  { key: 'seo', href: '/admin/seo', label: '4. SEO Command Centre', icon: Search, perm: PERMISSIONS.SEO_VIEW },
-  { key: 'products', href: '/admin/products', label: '5. Product Management', icon: Package, perm: PERMISSIONS.PRODUCTS_VIEW },
-  { key: 'categories', href: '/admin/categories', label: '6. Category Management', icon: FolderTree, perm: PERMISSIONS.CATEGORIES_MANAGE },
-  { key: 'brands', href: '/admin/brands', label: '7. Brand Management', icon: Award, perm: PERMISSIONS.BRANDS_MANAGE },
-  { key: 'inventory', href: '/admin/inventory', label: '8. Inventory', icon: Boxes, perm: PERMISSIONS.INVENTORY_VIEW },
-  { key: 'warehouses', href: '/admin/warehouses', label: '9. Warehouse Management', icon: Warehouse, perm: PERMISSIONS.WAREHOUSES_MANAGE },
-  { key: 'suppliers', href: '/admin/suppliers', label: '10. Supplier Management', icon: Truck, perm: PERMISSIONS.SUPPLIERS_MANAGE },
-  { key: 'orders', href: '/admin/orders', label: '11. Order Management', icon: ShoppingCart, perm: PERMISSIONS.ORDERS_VIEW },
-  { key: 'payments', href: '/admin/payments', label: '12. Payment Management', icon: CreditCard, perm: PERMISSIONS.PAYMENTS_VIEW },
-  { key: 'refunds', href: '/admin/refunds', label: '13. Refund Management', icon: RotateCcw, perm: PERMISSIONS.ORDERS_REFUND },
-  { key: 'shipping', href: '/admin/shipping', label: '14. Shipping Management', icon: Truck, perm: PERMISSIONS.SHIPPING_MANAGE },
-  { key: 'customers', href: '/admin/customers', label: '15. Customer Management', icon: Users, perm: PERMISSIONS.CUSTOMERS_VIEW },
-  { key: 'crm', href: '/admin/crm', label: '16. CRM', icon: HeartHandshake, perm: PERMISSIONS.CUSTOMERS_VIEW },
-  { key: 'marketing', href: '/admin/marketing', label: '17. Marketing', icon: Megaphone, perm: PERMISSIONS.MARKETING_VIEW },
-  { key: 'coupons', href: '/admin/coupons', label: '18. Coupons', icon: Ticket, perm: PERMISSIONS.MARKETING_MANAGE },
-  { key: 'promotions', href: '/admin/promotions', label: '19. Promotions', icon: Percent, perm: PERMISSIONS.MARKETING_MANAGE },
-  { key: 'loyalty', href: '/admin/loyalty', label: '20. Loyalty', icon: Sparkles, perm: PERMISSIONS.MARKETING_VIEW },
-  { key: 'reviews', href: '/admin/reviews', label: '21. Reviews', icon: MessageSquare, perm: PERMISSIONS.REVIEWS_MODERATE },
-  { key: 'support', href: '/admin/support', label: '22. Customer Support', icon: Headphones, perm: PERMISSIONS.SUPPORT_MANAGE },
-  { key: 'blog', href: '/admin/blog', label: '23. Blog Management', icon: FileText, perm: PERMISSIONS.BLOG_MANAGE },
-  { key: 'content', href: '/admin/content', label: '24. Content Management', icon: Layers, perm: PERMISSIONS.WEBSITE_VIEW },
-  { key: 'media', href: '/admin/media', label: '25. Media Library', icon: ImageIcon, perm: PERMISSIONS.MEDIA_MANAGE },
-  { key: 'global-commerce', href: '/admin/global-commerce', label: '26. Global Commerce', icon: Coins, perm: PERMISSIONS.GLOBAL_COMMERCE_MANAGE },
-  { key: 'finance', href: '/admin/finance', label: '27. Financial Management', icon: BarChart3, perm: PERMISSIONS.FINANCE_VIEW },
-  { key: 'reports', href: '/admin/reports', label: '28. Reports & Analytics', icon: PieChart, perm: PERMISSIONS.REPORTS_VIEW },
-  { key: 'staff', href: '/admin/staff', label: '29. Staff Management', icon: UserCog, perm: PERMISSIONS.STAFF_MANAGE },
-  { key: 'roles', href: '/admin/roles', label: '30. Roles & Permissions', icon: Shield, perm: PERMISSIONS.ROLES_MANAGE },
-  { key: 'integrations', href: '/admin/integrations', label: '31. Integrations', icon: Plug, perm: PERMISSIONS.INTEGRATIONS_MANAGE },
-  { key: 'notifications', href: '/admin/notifications', label: '32. Notifications', icon: Bell, perm: PERMISSIONS.MARKETING_MANAGE },
-  { key: 'security', href: '/admin/security', label: '33. Security Centre', icon: Lock, perm: PERMISSIONS.SECURITY_MANAGE },
-  { key: 'settings', href: '/admin/settings', label: '34. System Configuration', icon: Settings, perm: PERMISSIONS.SETTINGS_MANAGE },
-  { key: 'audit-logs', href: '/admin/audit-logs', label: '35. Audit Logs', icon: History, perm: PERMISSIONS.AUDIT_VIEW },
-  { key: 'backups', href: '/admin/backups', label: '36. Backup Management', icon: DatabaseBackup, perm: PERMISSIONS.BACKUPS_MANAGE },
-  { key: 'health', href: '/admin/health', label: '37. System Health', icon: Activity, perm: PERMISSIONS.SYSTEM_HEALTH_VIEW },
+  // Daily Operations
+  { key: 'dashboard', group: 'daily', href: '/admin', label: 'Dashboard', icon: LayoutDashboard, perm: PERMISSIONS.DASHBOARD_VIEW },
+  { key: 'orders', group: 'daily', href: '/admin/orders', label: 'Orders', icon: ShoppingCart, perm: PERMISSIONS.ORDERS_VIEW },
+  { key: 'products', group: 'daily', href: '/admin/products', label: 'Products', icon: Package, perm: PERMISSIONS.PRODUCTS_VIEW },
+  { key: 'categories', group: 'daily', href: '/admin/categories', label: 'Categories', icon: FolderTree, perm: PERMISSIONS.CATEGORIES_MANAGE },
+  { key: 'inventory', group: 'daily', href: '/admin/inventory', label: 'Inventory', icon: Boxes, perm: PERMISSIONS.INVENTORY_VIEW },
+  { key: 'payments', group: 'daily', href: '/admin/payments', label: 'Payments', icon: CreditCard, perm: PERMISSIONS.PAYMENTS_VIEW },
+  { key: 'refunds', group: 'daily', href: '/admin/refunds', label: 'Refunds', icon: RotateCcw, perm: PERMISSIONS.ORDERS_REFUND },
+  { key: 'shipping', group: 'daily', href: '/admin/shipping', label: 'Shipping', icon: Truck, perm: PERMISSIONS.SHIPPING_MANAGE },
+  { key: 'customers', group: 'daily', href: '/admin/customers', label: 'Customers', icon: Users, perm: PERMISSIONS.CUSTOMERS_VIEW },
+  { key: 'support', group: 'daily', href: '/admin/support', label: 'Customer Support', icon: Headphones, perm: PERMISSIONS.SUPPORT_MANAGE },
+
+  // Store Design & Growth
+  { key: 'builder', group: 'growth', href: '/admin/builder', label: 'Visual Website Builder', icon: Paintbrush, perm: PERMISSIONS.WEBSITE_EDIT },
+  { key: 'website', group: 'growth', href: '/admin/website', label: 'Website Management', icon: Globe, perm: PERMISSIONS.WEBSITE_VIEW },
+  { key: 'seo', group: 'growth', href: '/admin/seo', label: 'SEO Command Centre', icon: Search, perm: PERMISSIONS.SEO_VIEW },
+  { key: 'brands', group: 'growth', href: '/admin/brands', label: 'Brand Management', icon: Award, perm: PERMISSIONS.BRANDS_MANAGE },
+  { key: 'marketing', group: 'growth', href: '/admin/marketing', label: 'Marketing', icon: Megaphone, perm: PERMISSIONS.MARKETING_VIEW },
+  { key: 'coupons', group: 'growth', href: '/admin/coupons', label: 'Coupons', icon: Ticket, perm: PERMISSIONS.MARKETING_MANAGE },
+  { key: 'promotions', group: 'growth', href: '/admin/promotions', label: 'Promotions', icon: Percent, perm: PERMISSIONS.MARKETING_MANAGE },
+  { key: 'loyalty', group: 'growth', href: '/admin/loyalty', label: 'Loyalty', icon: Sparkles, perm: PERMISSIONS.MARKETING_VIEW },
+  { key: 'reviews', group: 'growth', href: '/admin/reviews', label: 'Reviews', icon: MessageSquare, perm: PERMISSIONS.REVIEWS_MODERATE },
+  { key: 'blog', group: 'growth', href: '/admin/blog', label: 'Blog Management', icon: FileText, perm: PERMISSIONS.BLOG_MANAGE },
+  { key: 'content', group: 'growth', href: '/admin/content', label: 'Content Management', icon: Layers, perm: PERMISSIONS.WEBSITE_VIEW },
+  { key: 'media', group: 'growth', href: '/admin/media', label: 'Media Library', icon: ImageIcon, perm: PERMISSIONS.MEDIA_MANAGE },
+  { key: 'notifications', group: 'growth', href: '/admin/notifications', label: 'Notifications', icon: Bell, perm: PERMISSIONS.MARKETING_MANAGE },
+  { key: 'crm', group: 'growth', href: '/admin/crm', label: 'CRM', icon: HeartHandshake, perm: PERMISSIONS.CUSTOMERS_VIEW },
+
+  // System & Enterprise
+  { key: 'integrations', group: 'system', href: '/admin/integrations', label: 'Integrations', icon: Plug, perm: PERMISSIONS.INTEGRATIONS_MANAGE },
+  { key: 'reports', group: 'system', href: '/admin/reports', label: 'Reports & Analytics', icon: PieChart, perm: PERMISSIONS.REPORTS_VIEW },
+  { key: 'finance', group: 'system', href: '/admin/finance', label: 'Financial Management', icon: BarChart3, perm: PERMISSIONS.FINANCE_VIEW },
+  { key: 'global-commerce', group: 'system', href: '/admin/global-commerce', label: 'Global Commerce', icon: Coins, perm: PERMISSIONS.GLOBAL_COMMERCE_MANAGE },
+  { key: 'warehouses', group: 'system', href: '/admin/warehouses', label: 'Warehouse Management', icon: Warehouse, perm: PERMISSIONS.WAREHOUSES_MANAGE },
+  { key: 'suppliers', group: 'system', href: '/admin/suppliers', label: 'Supplier Management', icon: Truck, perm: PERMISSIONS.SUPPLIERS_MANAGE },
+  { key: 'staff', group: 'system', href: '/admin/staff', label: 'Staff Management', icon: UserCog, perm: PERMISSIONS.STAFF_MANAGE },
+  { key: 'roles', group: 'system', href: '/admin/roles', label: 'Roles & Permissions', icon: Shield, perm: PERMISSIONS.ROLES_MANAGE },
+  { key: 'security', group: 'system', href: '/admin/security', label: 'Security Centre', icon: Lock, perm: PERMISSIONS.SECURITY_MANAGE },
+  { key: 'settings', group: 'system', href: '/admin/settings', label: 'System Configuration', icon: Settings, perm: PERMISSIONS.SETTINGS_MANAGE },
+  { key: 'audit-logs', group: 'system', href: '/admin/audit-logs', label: 'Audit Logs', icon: History, perm: PERMISSIONS.AUDIT_VIEW },
+  { key: 'backups', group: 'system', href: '/admin/backups', label: 'Backup Management', icon: DatabaseBackup, perm: PERMISSIONS.BACKUPS_MANAGE },
+  { key: 'health', group: 'system', href: '/admin/health', label: 'System Health', icon: Activity, perm: PERMISSIONS.SYSTEM_HEALTH_VIEW },
+] as const;
+
+const GROUP_META: { id: 'daily' | 'growth' | 'system'; label: string }[] = [
+  { id: 'daily', label: 'Daily Store' },
+  { id: 'growth', label: 'Store Design & Growth' },
+  { id: 'system', label: 'Settings & System' },
 ];
 
 export function AdminShell({
@@ -103,6 +116,11 @@ export function AdminShell({
   const [checking, setChecking] = useState(true);
   const [navFilter, setNavFilter] = useState('');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
+    daily: true,
+    growth: false,
+    system: false,
+  });
 
   useEffect(() => {
     apiRequest('/admin/auth/me', { isAdmin: true })
@@ -116,6 +134,13 @@ export function AdminShell({
       });
   }, [router]);
 
+  useEffect(() => {
+    const activeItem = ADMIN_NAV_ITEMS.find((item) => item.href === pathname);
+    if (activeItem) {
+      setOpenGroups((prev) => (prev[activeItem.group] ? prev : { ...prev, [activeItem.group]: true }));
+    }
+  }, [pathname]);
+
   const handleLogout = async () => {
     await apiRequest('/admin/auth/logout', { method: 'POST', isAdmin: true }).catch(() => undefined);
     localStorage.removeItem('gcp_admin_jwt');
@@ -124,8 +149,8 @@ export function AdminShell({
 
   if (checking) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-200 flex items-center justify-center text-sm">
-        Verifying Super Admin session...
+      <div className="min-h-screen bg-slate-50 text-slate-700 flex items-center justify-center text-sm font-medium">
+        Loading Tisuka Admin...
       </div>
     );
   }
@@ -134,101 +159,126 @@ export function AdminShell({
 
   const isSuperAdmin = (admin.roles || []).includes('SUPER_ADMIN');
   const permSet = new Set<string>(admin.permissions || []);
+  const q = navFilter.trim().toLowerCase();
 
-  const filteredNav = ADMIN_NAV_ITEMS.filter((item) => {
+  const allowedItems = ADMIN_NAV_ITEMS.filter((item) => {
     const allowed = isSuperAdmin || !item.perm || permSet.has(item.perm);
-    return allowed && item.label.toLowerCase().includes(navFilter.toLowerCase());
+    return allowed && (!q || item.label.toLowerCase().includes(q));
   });
 
+  const toggleGroup = (id: string) => {
+    setOpenGroups((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   return (
-    <div className="min-h-screen bg-slate-100 flex">
+    <div className="min-h-screen bg-slate-50 flex">
       {mobileNavOpen && (
         <div
           onClick={() => setMobileNavOpen(false)}
-          className="fixed inset-0 z-40 bg-slate-950/60 lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-950/40 lg:hidden"
         />
       )}
 
-      {/* Sidebar */}
+      {/* Clean White Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-72 bg-slate-950 text-slate-300 flex flex-col shrink-0 h-screen border-r border-slate-800 transition-transform duration-200 lg:sticky lg:top-0 lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 w-64 bg-white text-slate-700 flex flex-col shrink-0 h-screen border-r border-slate-200 transition-transform duration-200 lg:sticky lg:top-0 lg:translate-x-0 ${
           mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="p-4 border-b border-slate-800 space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-[10px] font-semibold uppercase tracking-widest text-amber-400 mb-1.5">
-                Super Admin Panel
-              </p>
-              <span className="inline-flex items-center rounded-lg bg-white px-2.5 py-1">
-                <img
-                  src="/images/tisuka-logo.png"
-                  alt="Tisuka"
-                  className="h-7 w-auto max-w-[140px] object-contain"
-                />
+        <div className="p-4 border-b border-slate-200 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <Link href="/admin" className="flex items-center gap-2 min-w-0">
+              <img
+                src="/images/tisuka-logo.png"
+                alt="Tisuka"
+                className="h-7 w-auto max-w-[130px] object-contain"
+              />
+              <span className="rounded bg-fuchsia-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#9f2089]">
+                Admin
               </span>
-              <span className="sr-only font-editorial text-lg font-bold text-white">Tisuka</span>
-            </div>
-            <div className="flex items-center gap-1.5">
+            </Link>
+            <div className="flex items-center gap-1">
               <Link
                 href="/"
                 target="_blank"
-                className="rounded-lg bg-slate-900 p-2 text-slate-300 hover:text-white border border-slate-700"
-                title="Open Live Storefront"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                title="View Storefront"
               >
                 <ExternalLink className="h-4 w-4" />
               </Link>
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
-                className="lg:hidden rounded-lg bg-slate-900 p-2 text-slate-300 border border-slate-700"
+                className="lg:hidden rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
                 aria-label="Close menu"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
           </div>
+
           <input
             type="search"
             value={navFilter}
             onChange={(e) => setNavFilter(e.target.value)}
-            placeholder="Filter admin modules..."
-            className="w-full rounded-lg bg-slate-900 border border-slate-800 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+            placeholder="Find a section..."
+            className="w-full rounded-lg bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:bg-white focus:border-[#9f2089] focus:outline-none"
           />
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-2 space-y-0.5">
-          {filteredNav.map((item) => {
-            const Icon = item.icon;
-            const active = pathname === item.href;
+        <nav className="flex-1 overflow-y-auto p-2.5 space-y-3">
+          {GROUP_META.map((group) => {
+            const items = allowedItems.filter((item) => item.group === group.id);
+            if (items.length === 0) return null;
+            const expanded = q.length > 0 || openGroups[group.id];
             return (
-              <Link
-                key={item.key}
-                href={item.href}
-                onClick={() => setMobileNavOpen(false)}
-                className={`flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
-                  active
-                    ? 'bg-amber-600 text-white'
-                    : 'text-slate-300 hover:bg-slate-900 hover:text-white'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </Link>
+              <div key={group.id} className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(group.id)}
+                  className="w-full flex items-center justify-between px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400 hover:text-slate-700"
+                >
+                  <span>{group.label}</span>
+                  {expanded ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {expanded &&
+                  items.map((item) => {
+                    const Icon = item.icon;
+                    const active = pathname === item.href;
+                    return (
+                      <Link
+                        key={item.key}
+                        href={item.href}
+                        onClick={() => setMobileNavOpen(false)}
+                        className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium transition-colors ${
+                          active
+                            ? 'bg-fuchsia-50 text-[#9f2089] font-semibold'
+                            : 'text-slate-700 hover:bg-slate-100 hover:text-slate-950'
+                        }`}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    );
+                  })}
+              </div>
             );
           })}
         </nav>
 
-        <div className="p-3 border-t border-slate-800 flex items-center justify-between text-xs">
+        <div className="p-3 border-t border-slate-200 flex items-center justify-between text-xs bg-slate-50/70">
           <div className="min-w-0">
-            <p className="font-semibold text-white truncate">{admin.fullName}</p>
-            <p className="text-[11px] text-slate-400 truncate">{admin.roles?.join(', ')}</p>
+            <p className="font-semibold text-slate-900 truncate">{admin.fullName}</p>
+            <p className="text-[11px] text-slate-500 truncate">{admin.roles?.join(', ')}</p>
           </div>
           <button
             type="button"
             onClick={handleLogout}
-            className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-900"
+            className="p-2 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-white"
             title="Sign Out"
           >
             <LogOut className="h-4 w-4" />
@@ -238,7 +288,7 @@ export function AdminShell({
 
       {/* Main Content */}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4">
+        <header className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -249,24 +299,24 @@ export function AdminShell({
               <Menu className="h-5 w-5" />
             </button>
             <div>
-              <h1 className="text-lg sm:text-xl font-bold text-slate-900">{title}</h1>
+              <h1 className="text-base sm:text-lg font-bold text-slate-900">{title}</h1>
               {subtitle && <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
-            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-3 py-1 font-semibold text-emerald-800">
-              Single-Seller • 100% Prepaid Only
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 font-semibold text-emerald-800">
+              Single-Seller • 100% Prepaid
             </span>
             <Link
               href="/admin/settings"
-              className="rounded-lg border border-slate-300 px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-700 hover:bg-slate-50"
             >
-              Global Settings Search
+              Settings
             </Link>
           </div>
         </header>
 
-        <main className="flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 space-y-6">{children}</main>
+        <main className="flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 space-y-5">{children}</main>
       </div>
     </div>
   );

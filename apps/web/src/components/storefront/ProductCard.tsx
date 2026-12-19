@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Heart, ShoppingBag, Star, ArrowLeftRight, Eye } from 'lucide-react';
+import { Heart, ShoppingCart, Star, ArrowLeftRight, Eye } from 'lucide-react';
 import { formatMoney } from '@gcp/shared';
 import { useStore } from '@/context/StoreContext';
 import { apiRequest } from '@/lib/api';
@@ -21,16 +21,10 @@ export function ProductCard({ product }: { product: any }) {
         : 'aspect-[4/5]';
   const cardSurfaceClass =
     theme.productCardStyle === 'minimal'
-      ? 'border-transparent bg-transparent'
+      ? 'border-slate-100 bg-white'
       : theme.productCardStyle === 'bordered'
         ? 'border-2 border-slate-300 bg-white'
-        : 'border border-stone-200 bg-white hover:shadow-lg';
-  const btnShapeClass =
-    theme.buttonStyle === 'pill'
-      ? 'rounded-full'
-      : theme.buttonStyle === 'outline'
-        ? 'rounded-xl border border-slate-900 bg-transparent text-slate-900 hover:bg-slate-900 hover:text-white'
-        : 'rounded-xl bg-slate-900 text-white hover:bg-amber-700';
+        : 'border border-slate-200 bg-white hover:shadow-md';
 
   const isCompared = compareIds.includes(product.id);
   const defaultVariant =
@@ -67,49 +61,48 @@ export function ProductCard({ product }: { product: any }) {
 
   return (
     <>
-      <div className={`group rounded-2xl overflow-hidden transition-all duration-300 flex flex-col ${cardSurfaceClass}`}>
+      <div
+        className={`group rounded-xl overflow-hidden transition-shadow duration-200 flex flex-col ${cardSurfaceClass}`}
+      >
         <Link
           href={`/products/${product.slug}`}
-          className={`relative ${aspectClass} bg-stone-100 overflow-hidden block`}
+          className={`relative ${aspectClass} bg-slate-50 overflow-hidden block`}
         >
           <img
             src={product.primaryImage || '/images/products/placeholder.svg'}
             alt={product.primaryImageAlt || product.name}
             loading="lazy"
             decoding="async"
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
           {product.badgeText && (
-            <span className="absolute top-3 left-3 rounded-full bg-slate-900/90 px-2.5 py-1 text-[11px] font-semibold text-white">
+            <span className="absolute top-2 left-2 rounded-md bg-slate-900/85 px-2 py-0.5 text-[10px] font-semibold text-white">
               {product.badgeText}
             </span>
           )}
-          {product.discountPercent > 0 && (
-            <span className="absolute top-3 right-3 rounded-full bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white">
-              -{product.discountPercent}%
-            </span>
-          )}
-          <div className="absolute bottom-3 right-3 flex gap-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button
-              type="button"
-              onClick={handleWishlist}
-              className="rounded-full bg-white/95 p-2 shadow hover:bg-amber-50 text-slate-700"
-              title="Add to Wishlist"
-            >
-              <Heart className="h-4 w-4" />
-            </button>
+          <button
+            type="button"
+            onClick={handleWishlist}
+            className="absolute top-2 right-2 rounded-full bg-white/95 p-1.5 shadow-sm border border-slate-200/80 text-slate-600 hover:text-rose-600"
+            title="Save to Wishlist"
+            aria-label="Save to Wishlist"
+          >
+            <Heart className="h-4 w-4" />
+          </button>
+          <div className="absolute bottom-2 right-2 hidden sm:flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
             <button
               type="button"
               onClick={(e) => {
                 e.preventDefault();
                 toggleCompare(product.id);
               }}
-              className={`rounded-full p-2 shadow ${
-                isCompared ? 'bg-amber-600 text-white' : 'bg-white/95 text-slate-700 hover:bg-amber-50'
+              className={`rounded-full p-1.5 shadow-sm border border-slate-200/80 ${
+                isCompared ? 'bg-slate-900 text-white' : 'bg-white/95 text-slate-700'
               }`}
               title="Compare"
+              aria-label="Compare"
             >
-              <ArrowLeftRight className="h-4 w-4" />
+              <ArrowLeftRight className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
@@ -117,59 +110,72 @@ export function ProductCard({ product }: { product: any }) {
                 e.preventDefault();
                 setQuickView(true);
               }}
-              className="rounded-full bg-white/95 p-2 shadow hover:bg-amber-50 text-slate-700"
+              className="rounded-full bg-white/95 p-1.5 shadow-sm border border-slate-200/80 text-slate-700"
               title="Quick View"
+              aria-label="Quick View"
             >
-              <Eye className="h-4 w-4" />
+              <Eye className="h-3.5 w-3.5" />
             </button>
           </div>
         </Link>
 
-        <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-          <div>
-            {product.brand && (
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-700">
-                {product.brand.name}
-              </p>
-            )}
+        <div className="p-3 flex-1 flex flex-col justify-between gap-2">
+          <div className="space-y-1">
             <Link
               href={`/products/${product.slug}`}
-              className="mt-1 block font-semibold text-slate-900 hover:text-amber-700 line-clamp-2 leading-snug"
+              className="block text-xs sm:text-sm font-medium text-slate-700 hover:text-slate-950 line-clamp-2 leading-snug"
             >
               {product.name}
             </Link>
-            <div className="mt-1.5 flex items-center gap-2 text-xs text-slate-500">
-              <span className="inline-flex items-center gap-1 text-amber-600 font-medium">
-                <Star className="h-3.5 w-3.5 fill-amber-500 text-amber-500" />
-                {product.ratingAvg > 0 ? product.ratingAvg.toFixed(1) : 'New'}
+
+            {/* Bold Meesho-style Price + MRP + % Off */}
+            <div className="flex flex-wrap items-baseline gap-1.5 pt-0.5">
+              <span className="text-base sm:text-lg font-bold text-slate-950 tabular-nums">
+                {formatMoney(product.price, product.currencyCode)}
               </span>
-              {product.reviewCount > 0 && <span>({product.reviewCount})</span>}
-              <span>•</span>
-              <span className={product.inStock ? 'text-emerald-700' : 'text-rose-600'}>
-                {product.inStock ? 'In Stock' : 'Out of Stock'}
+              {product.mrp > product.price && (
+                <span className="text-xs text-slate-400 line-through tabular-nums">
+                  {formatMoney(product.mrp, product.currencyCode)}
+                </span>
+              )}
+              {product.discountPercent > 0 && (
+                <span className="text-xs font-semibold text-emerald-700">
+                  {product.discountPercent}% off
+                </span>
+              )}
+            </div>
+
+            <div>
+              <span className="inline-block rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
+                {product.inStock ? '100% Prepaid Delivery' : 'Out of Stock'}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-stone-100">
-            <div>
-              <p className="text-base font-bold text-slate-900 tabular-nums">
-                {formatMoney(product.price, product.currencyCode)}
-              </p>
-              {product.mrp > product.price && (
-                <p className="text-xs text-slate-400 line-through tabular-nums">
-                  {formatMoney(product.mrp, product.currencyCode)}
-                </p>
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <div className="flex items-center gap-1.5 text-xs">
+              {product.reviewCount > 0 && product.ratingAvg > 0 ? (
+                <>
+                  <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white">
+                    {product.ratingAvg.toFixed(1)}
+                    <Star className="h-2.5 w-2.5 fill-white text-white" />
+                  </span>
+                  <span className="text-[11px] text-slate-500">({product.reviewCount})</span>
+                </>
+              ) : (
+                <span className="text-[11px] font-medium text-slate-500">New Arrival</span>
               )}
             </div>
+
             <button
               type="button"
               disabled={!product.inStock || adding}
               onClick={handleAdd}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold disabled:opacity-40 transition-colors ${btnShapeClass}`}
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40 transition-opacity hover:opacity-90"
+              style={{ backgroundColor: 'var(--brand-accent, #9f2089)' }}
             >
-              <ShoppingBag className="h-3.5 w-3.5" />
-              <span>{adding ? 'Adding...' : 'Add'}</span>
+              <ShoppingCart className="h-3.5 w-3.5" />
+              <span>{adding ? '...' : 'Add'}</span>
             </button>
           </div>
         </div>
@@ -178,29 +184,34 @@ export function ProductCard({ product }: { product: any }) {
       {/* Quick View Modal */}
       {quickView && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 grid sm:grid-cols-2 gap-6 shadow-2xl">
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-5 sm:p-6 grid sm:grid-cols-2 gap-5 shadow-2xl">
             <img
               src={product.primaryImage || '/images/products/placeholder.svg'}
               alt={product.primaryImageAlt || product.name}
               decoding="async"
-              className="rounded-xl w-full aspect-[4/5] object-cover bg-stone-100"
+              className="rounded-xl w-full aspect-[4/5] object-cover bg-slate-50"
             />
             <div className="flex flex-col justify-between">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-amber-700">
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                   {product.brand?.name || 'Tisuka'}
                 </p>
-                <h3 className="font-editorial text-2xl font-bold text-slate-900 mt-1">
-                  {product.name}
-                </h3>
-                <p className="mt-2 text-sm text-slate-600">
+                <h3 className="text-xl font-bold text-slate-900 mt-1">{product.name}</h3>
+                <p className="mt-2 text-sm text-slate-600 line-clamp-4">
                   {product.shortDescription}
                 </p>
-                <p className="mt-4 text-2xl font-bold text-slate-900 tabular-nums">
-                  {formatMoney(product.price, product.currencyCode)}
-                </p>
-                <p className="text-xs text-emerald-700 mt-1">
-                  Eligible for 100% Prepaid Insured Delivery
+                <div className="mt-4 flex items-baseline gap-2">
+                  <p className="text-2xl font-bold text-slate-950 tabular-nums">
+                    {formatMoney(product.price, product.currencyCode)}
+                  </p>
+                  {product.mrp > product.price && (
+                    <span className="text-sm text-slate-400 line-through tabular-nums">
+                      {formatMoney(product.mrp, product.currencyCode)}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-emerald-700 mt-1 font-medium">
+                  100% Prepaid Insured Delivery
                 </p>
               </div>
               <div className="space-y-2 pt-4">
@@ -210,21 +221,22 @@ export function ProductCard({ product }: { product: any }) {
                     await handleAdd(e);
                     setQuickView(false);
                   }}
-                  className="w-full rounded-xl bg-slate-900 py-2.5 text-sm font-semibold text-white hover:bg-amber-700"
+                  className="w-full rounded-lg py-2.5 text-sm font-semibold text-white hover:opacity-90"
+                  style={{ backgroundColor: 'var(--brand-accent, #9f2089)' }}
                 >
-                  Add to Bag
+                  Add to Cart
                 </button>
                 <div className="flex gap-2">
                   <Link
                     href={`/products/${product.slug}`}
-                    className="flex-1 text-center rounded-xl border border-stone-300 py-2 text-sm font-medium hover:bg-stone-50"
+                    className="flex-1 text-center rounded-lg border border-slate-300 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
                   >
-                    Full Specifications
+                    View Details
                   </Link>
                   <button
                     type="button"
                     onClick={() => setQuickView(false)}
-                    className="rounded-xl border border-stone-300 px-4 py-2 text-sm hover:bg-stone-50"
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm text-slate-700 hover:bg-slate-50"
                   >
                     Close
                   </button>

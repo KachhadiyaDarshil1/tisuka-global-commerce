@@ -1,13 +1,13 @@
 @import "tailwindcss";
 
 :root {
-  --brand-primary: #0f172a;
-  --brand-accent: #b45309;
-  --brand-bg: #fafaf9;
+  --brand-primary: #1e293b;
+  --brand-accent: #9f2089;
+  --brand-bg: #ffffff;
   --brand-surface: #ffffff;
-  --brand-text: #0f172a;
-  --brand-muted: #475569;
-  --brand-heading-font: 'Playfair Display', Georgia, serif;
+  --brand-text: #111827;
+  --brand-muted: #6b7280;
+  --brand-heading-font: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, sans-serif;
   --brand-body-font: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, sans-serif;
 }
 
@@ -24,4 +24,13 @@ body {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
