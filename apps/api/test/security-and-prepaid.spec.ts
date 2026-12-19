@@ -6,6 +6,7 @@ import {
   SectionConfigSchema,
 } from '@gcp/shared';
 import { CryptoService } from '../src/common/crypto.service';
+import { validateUploadedReviewMedia } from '../src/common/media-upload';
 import {
   getAdminJwtSecret,
   getCustomerJwtSecret,
@@ -216,5 +217,48 @@ describe('Security, Prepaid-Only Rules & RBAC Unit Tests', () => {
     expect(crypto.verifyHmacSha256(webhookBody, '0'.repeat(validWhSig.length), webhookSecret)).toBe(
       false,
     );
+  });
+
+  it('validates uploaded review images and videos via magic bytes and rejects fake executables', () => {
+    const validPng = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    ]);
+    const imgRes = validateUploadedReviewMedia({
+      buffer: validPng,
+      originalname: 'unboxing-photo.png',
+      mimetype: 'image/png',
+    });
+    expect(imgRes.mediaType).toBe('IMAGE');
+    expect(imgRes.mimeType).toBe('image/png');
+
+    const validMp4 = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32,
+    ]);
+    const vidRes = validateUploadedReviewMedia({
+      buffer: validMp4,
+      originalname: 'kitchen-demo.mp4',
+      mimetype: 'video/mp4',
+    });
+    expect(vidRes.mediaType).toBe('VIDEO');
+    expect(vidRes.mimeType).toBe('video/mp4');
+
+    const validWebm = Buffer.from([
+      0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81,
+    ]);
+    expect(
+      validateUploadedReviewMedia({
+        buffer: validWebm,
+        originalname: 'clip.webm',
+        mimetype: 'video/webm',
+      }).mediaType,
+    ).toBe('VIDEO');
+
+    expect(() =>
+      validateUploadedReviewMedia({
+        buffer: Buffer.from('MZ\x90\x00not_a_real_media_file_123456'),
+        originalname: 'malware.mp4',
+        mimetype: 'video/mp4',
+      }),
+    ).toThrow(/Unsupported file format/i);
   });
 });

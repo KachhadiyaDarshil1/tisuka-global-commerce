@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { PrismaService } from '../../prisma/prisma.service';
 import { GlobalCommerceService } from '../global-commerce/global-commerce.service';
 import { AuditService } from '../../common/audit.service';
+import { validateImageUrlInput } from '../../common/media-upload';
 import { slugify } from '@gcp/shared';
 
 @Injectable()
@@ -349,7 +350,10 @@ export class CatalogService {
         reviews: {
           where: { status: 'APPROVED' },
           orderBy: { createdAt: 'desc' },
-          include: { user: { include: { profile: true } } },
+          include: {
+            user: { include: { profile: true } },
+            media: { orderBy: { sortOrder: 'asc' } },
+          },
         },
         questions: {
           where: { isVisible: true },
@@ -464,6 +468,12 @@ export class CatalogService {
         body: r.body,
         isVerified: r.isVerified,
         authorName: r.user?.profile?.displayName || r.user?.profile?.firstName || 'Verified Buyer',
+        media: (r.media || []).map((m) => ({
+          id: m.id,
+          type: m.type,
+          url: m.url,
+          mimeType: m.mimeType,
+        })),
         createdAt: r.createdAt,
       })),
       questions: product.questions,
@@ -567,7 +577,13 @@ export class CatalogService {
 
   async submitReview(
     userId: string,
-    input: { productId: string; rating: number; title: string; body: string },
+    input: {
+      productId: string;
+      rating: number;
+      title: string;
+      body: string;
+      media?: { url: string; type?: string; mimeType?: string }[];
+    },
   ) {
     const rating = Math.min(5, Math.max(1, Math.round(input.rating)));
     const purchased = await this.prisma.orderItem.findFirst({
@@ -576,6 +592,25 @@ export class CatalogService {
         order: { userId, paymentStatus: 'PAID' },
       },
     });
+
+    const sanitizedMedia = Array.isArray(input.media)
+      ? input.media
+          .slice(0, 8)
+          .map((item, idx) => {
+            const url = validateImageUrlInput(item?.url);
+            const rawType = (item?.type || '').toUpperCase();
+            const isVideo =
+              rawType === 'VIDEO' ||
+              /\.(mp4|webm|mov)(\?|$)/i.test(url) ||
+              (item?.mimeType || '').startsWith('video/');
+            return {
+              type: isVideo ? 'VIDEO' : 'IMAGE',
+              url,
+              mimeType: item?.mimeType || null,
+              sortOrder: idx,
+            };
+          })
+      : [];
 
     const review = await this.prisma.productReview.create({
       data: {
@@ -587,6 +622,16 @@ export class CatalogService {
         body: input.body.trim(),
         isVerified: Boolean(purchased),
         status: 'APPROVED',
+        ...(sanitizedMedia.length > 0
+          ? {
+              media: {
+                create: sanitizedMedia,
+              },
+            }
+          : {}),
+      },
+      include: {
+        media: { orderBy: { sortOrder: 'asc' } },
       },
     });
 

@@ -515,11 +515,27 @@ model ProductReview {
   createdAt    DateTime @default(now()) @map("created_at")
   updatedAt    DateTime @updatedAt @map("updated_at")
 
-  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
-  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product            @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media   ProductReviewMedia[]
 
   @@index([productId, status])
   @@map("product_reviews")
+}
+
+model ProductReviewMedia {
+  id        String   @id @default(uuid())
+  reviewId  String   @map("review_id")
+  type      String   // IMAGE, VIDEO
+  url       String
+  mimeType  String?  @map("mime_type")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  review ProductReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+
+  @@index([reviewId, sortOrder])
+  @@map("product_review_media")
 }
 
 model ProductQuestion {

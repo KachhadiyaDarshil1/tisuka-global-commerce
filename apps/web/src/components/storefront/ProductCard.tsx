@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { Heart, ShoppingCart, Star, ArrowLeftRight, Eye } from 'lucide-react';
+import { Heart, ShoppingCart, Star, ArrowLeftRight, Eye, Check, Loader2 } from 'lucide-react';
 import { formatMoney } from '@gcp/shared';
 import { useStore } from '@/context/StoreContext';
 import { apiRequest } from '@/lib/api';
@@ -11,6 +11,8 @@ export function ProductCard({ product }: { product: any }) {
   const { addToCart, toggleCompare, compareIds, customer, bootstrap, showToast } = useStore();
   const [quickView, setQuickView] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [justAdded, setJustAdded] = useState(false);
+  const [wished, setWished] = useState(false);
 
   const theme = bootstrap?.theme || {};
   const aspectClass =
@@ -30,11 +32,22 @@ export function ProductCard({ product }: { product: any }) {
   const defaultVariant =
     product.variants?.find((v: any) => v.isDefault) || product.variants?.[0];
 
-  const handleAdd = async (e: React.MouseEvent) => {
+  const handleAdd = async (e: React.MouseEvent<HTMLElement>) => {
     e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
     setAdding(true);
     try {
-      await addToCart(product.id, defaultVariant?.id, 1);
+      await addToCart(product.id, defaultVariant?.id, 1, {
+        rect: {
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+        },
+        imageUrl: product.primaryImage || undefined,
+      });
+      setJustAdded(true);
+      setTimeout(() => setJustAdded(false), 1400);
     } catch (err: any) {
       showToast(err.message);
     } finally {
@@ -53,6 +66,8 @@ export function ProductCard({ product }: { product: any }) {
         method: 'POST',
         body: JSON.stringify({ productId: product.id }),
       });
+      setWished(true);
+      setTimeout(() => setWished(false), 900);
       showToast('Saved to wishlist');
     } catch (err: any) {
       showToast(err.message);
@@ -62,7 +77,7 @@ export function ProductCard({ product }: { product: any }) {
   return (
     <>
       <div
-        className={`group rounded-xl overflow-hidden transition-shadow duration-200 flex flex-col ${cardSurfaceClass}`}
+        className={`group rounded-xl overflow-hidden transition-all duration-300 hover:-translate-y-1.5 hover:shadow-lg flex flex-col ${cardSurfaceClass}`}
       >
         <Link
           href={`/products/${product.slug}`}
@@ -73,23 +88,25 @@ export function ProductCard({ product }: { product: any }) {
             alt={product.primaryImageAlt || product.name}
             loading="lazy"
             decoding="async"
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+            className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
           />
           {product.badgeText && (
-            <span className="absolute top-2 left-2 rounded-md bg-slate-900/85 px-2 py-0.5 text-[10px] font-semibold text-white">
+            <span className="tisuka-shimmer-wrap absolute top-2 left-2 rounded-md bg-slate-900/90 px-2 py-0.5 text-[10px] font-semibold text-white shadow-sm">
               {product.badgeText}
             </span>
           )}
           <button
             type="button"
             onClick={handleWishlist}
-            className="absolute top-2 right-2 rounded-full bg-white/95 p-1.5 shadow-sm border border-slate-200/80 text-slate-600 hover:text-rose-600"
+            className={`absolute top-2 right-2 rounded-full bg-white/95 p-1.5 shadow-sm border border-slate-200/80 transition-transform duration-300 ${
+              wished ? 'scale-125 text-rose-600' : 'text-slate-600 hover:text-rose-600 hover:scale-110'
+            }`}
             title="Save to Wishlist"
             aria-label="Save to Wishlist"
           >
-            <Heart className="h-4 w-4" />
+            <Heart className={`h-4 w-4 ${wished ? 'fill-rose-600' : ''}`} />
           </button>
-          <div className="absolute bottom-2 right-2 hidden sm:flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="absolute bottom-2 right-2 hidden sm:flex gap-1 opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-300">
             <button
               type="button"
               onClick={(e) => {
@@ -171,11 +188,21 @@ export function ProductCard({ product }: { product: any }) {
               type="button"
               disabled={!product.inStock || adding}
               onClick={handleAdd}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40 transition-opacity hover:opacity-90"
-              style={{ backgroundColor: 'var(--brand-accent, #9f2089)' }}
+              className={`w-full sm:w-auto inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40 transition-all duration-300 active:scale-95 ${
+                justAdded
+                  ? 'bg-emerald-600 scale-105 shadow-md'
+                  : 'hover:opacity-95 hover:shadow-sm'
+              }`}
+              style={justAdded ? undefined : { backgroundColor: 'var(--brand-accent, #9f2089)' }}
             >
-              <ShoppingCart className="h-3.5 w-3.5" />
-              <span>{adding ? '...' : 'Add'}</span>
+              {adding ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : justAdded ? (
+                <Check className="h-3.5 w-3.5 animate-bounce" />
+              ) : (
+                <ShoppingCart className="h-3.5 w-3.5 transition-transform group-hover:rotate-[-6deg]" />
+              )}
+              <span>{adding ? 'Adding' : justAdded ? 'Added' : 'Add'}</span>
             </button>
           </div>
         </div>
@@ -183,8 +210,8 @@ export function ProductCard({ product }: { product: any }) {
 
       {/* Quick View Modal */}
       {quickView && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-5 sm:p-6 grid sm:grid-cols-2 gap-5 shadow-2xl">
+        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4 animate-fade-up">
+          <div className="animate-scale-in bg-white rounded-2xl max-w-2xl w-full p-5 sm:p-6 grid sm:grid-cols-2 gap-5 shadow-2xl">
             <img
               src={product.primaryImage || '/images/products/placeholder.svg'}
               alt={product.primaryImageAlt || product.name}

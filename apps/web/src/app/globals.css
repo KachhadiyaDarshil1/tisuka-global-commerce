@@ -36,3 +36,181 @@ body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* ==================== TISUKA MOTION SYSTEM ==================== */
+@keyframes tisukaFadeUp {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes tisukaScaleIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes tisukaFloatSlow {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+@keyframes tisukaGradientShift {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes tisukaShimmer {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-18deg);
+  }
+}
+
+@keyframes tisukaCartPop {
+  0% {
+    transform: scale(1);
+  }
+  30% {
+    transform: scale(1.28) rotate(-8deg);
+  }
+  60% {
+    transform: scale(0.94) rotate(4deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes tisukaPlusOne {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.75);
+  }
+  25% {
+    opacity: 1;
+    transform: translate3d(0, -8px, 0) scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -24px, 0) scale(0.9);
+  }
+}
+
+@keyframes tisukaFlyToCart {
+  0% {
+    opacity: 0.96;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  45% {
+    opacity: 0.95;
+    transform: translate3d(calc(var(--fly-dx) * 0.45), calc(var(--fly-dy) * 0.45 - 38px), 0) scale(0.78);
+  }
+  100% {
+    opacity: 0.15;
+    transform: translate3d(var(--fly-dx), var(--fly-dy), 0) scale(0.28);
+  }
+}
+
+@keyframes tisukaToastIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-fade-up {
+  animation: tisukaFadeUp 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-scale-in {
+  animation: tisukaScaleIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-float-slow {
+  animation: tisukaFloatSlow 5.5s ease-in-out infinite;
+}
+
+.animate-gradient-shift {
+  background-size: 200% 200%;
+  animation: tisukaGradientShift 12s ease infinite;
+}
+
+.animate-cart-pop {
+  animation: tisukaCartPop 0.55s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.animate-plus-one {
+  animation: tisukaPlusOne 0.85s ease-out forwards;
+}
+
+.animate-toast-in {
+  animation: tisukaToastIn 0.26s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.tisuka-fly-chip {
+  animation: tisukaFlyToCart 0.64s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.tisuka-shimmer-wrap {
+  position: relative;
+  overflow: hidden;
+}
+
+.tisuka-shimmer-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.28),
+    transparent
+  );
+  animation: tisukaShimmer 3.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-scale-in,
+  .animate-float-slow,
+  .animate-gradient-shift,
+  .animate-cart-pop,
+  .animate-plus-one,
+  .animate-toast-in,
+  .tisuka-fly-chip,
+  .tisuka-shimmer-wrap::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

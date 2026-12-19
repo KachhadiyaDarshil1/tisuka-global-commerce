@@ -9,6 +9,7 @@ import {
   Post,
   Put,
   Query,
+  Req,
   Res,
   UploadedFile,
   UseGuards,
@@ -16,7 +17,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { PERMISSIONS, slugify } from '@gcp/shared';
 import { CmsService } from './cms.service';
 import {
@@ -422,16 +423,24 @@ export class CmsController {
   }
 
   @Get('media/asset/:id')
-  async getMediaAssetBare(@Param('id') id: string, @Res() res: Response) {
-    return this.serveMediaAsset(id, res);
+  async getMediaAssetBare(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    return this.serveMediaAsset(id, req, res);
   }
 
   @Get('media/asset/:id/:filename')
-  async getMediaAssetNamed(@Param('id') id: string, @Res() res: Response) {
-    return this.serveMediaAsset(id, res);
+  async getMediaAssetNamed(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Res() res: Response,
+  ) {
+    return this.serveMediaAsset(id, req, res);
   }
 
-  private async serveMediaAsset(id: string, res: Response) {
+  private async serveMediaAsset(id: string, req: Request, res: Response) {
     const asset = await this.prisma.mediaAsset.findUnique({
       where: { id },
       select: { mimeType: true, dataBytes: true },
@@ -439,9 +448,30 @@ export class CmsController {
     if (!asset || !asset.dataBytes) {
       throw new NotFoundException('Media asset not found');
     }
+    const buf = Buffer.from(asset.dataBytes);
+    const total = buf.length;
     res.setHeader('Content-Type', asset.mimeType || 'application/octet-stream');
+    res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    res.send(Buffer.from(asset.dataBytes));
+
+    const range = req.headers?.range;
+    if (range && range.startsWith('bytes=')) {
+      const [startStr, endStr] = range.replace('bytes=', '').split('-');
+      const start = Math.max(0, Number.parseInt(startStr || '0', 10) || 0);
+      const end = endStr
+        ? Math.min(total - 1, Number.parseInt(endStr, 10))
+        : total - 1;
+      if (start < total && end >= start) {
+        const chunk = buf.subarray(start, end + 1);
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(chunk.length));
+        return res.send(chunk);
+      }
+    }
+
+    res.setHeader('Content-Length', String(total));
+    return res.send(buf);
   }
 }

@@ -192,7 +192,13 @@ export class MeController {
         profile: true,
         addresses: true,
         orders: { include: { items: true } },
-        reviews: true,
+        reviews: {
+          orderBy: { createdAt: 'desc' },
+          include: {
+            media: { orderBy: { sortOrder: 'asc' } },
+            product: { select: { name: true, slug: true } },
+          },
+        },
       },
     });
     return { success: true, data: { exportedAt: new Date().toISOString(), account: user } };

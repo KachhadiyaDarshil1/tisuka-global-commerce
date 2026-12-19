@@ -3,6 +3,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api';
 
+export interface CartAnimSource {
+  rect?: { left: number; top: number; width: number; height: number };
+  imageUrl?: string;
+}
+
+interface FlyingCartItem {
+  id: number;
+  startX: number;
+  startY: number;
+  dx: number;
+  dy: number;
+  imageUrl?: string;
+}
+
 export interface StoreContextState {
   country: string;
   currency: string;
@@ -11,8 +25,14 @@ export interface StoreContextState {
   bootstrap: any;
   commerceContext: any;
   cart: any;
+  cartAnimPulse: number;
   refreshCart: () => Promise<void>;
-  addToCart: (productId: string, variantId?: string, quantity?: number) => Promise<void>;
+  addToCart: (
+    productId: string,
+    variantId?: string,
+    quantity?: number,
+    animSource?: CartAnimSource,
+  ) => Promise<void>;
   updateCartQty: (itemId: string, quantity: number) => Promise<void>;
   applyCoupon: (code: string | null) => Promise<void>;
   customer: any;
@@ -39,6 +59,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [recentIds, setRecentIds] = useState<string[]>([]);
   const [toast, setToast] = useState<string | null>(null);
+  const [cartAnimPulse, setCartAnimPulse] = useState(0);
+  const [flyingItems, setFlyingItems] = useState<FlyingCartItem[]>([]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -127,7 +149,39 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     showToast(`Switched region to ${nextCountry} (${nextCurrency})`);
   };
 
-  const addToCart = async (productId: string, variantId?: string, quantity = 1) => {
+  const triggerCartAnimation = useCallback((animSource?: CartAnimSource) => {
+    setCartAnimPulse((n) => n + 1);
+    if (typeof window === 'undefined' || !animSource?.rect) return;
+    const target = document.querySelector('[data-cart-target="true"]') as HTMLElement | null;
+    if (!target) return;
+    const targetRect = target.getBoundingClientRect();
+    const startX = animSource.rect.left + animSource.rect.width / 2 - 20;
+    const startY = animSource.rect.top + animSource.rect.height / 2 - 20;
+    const endX = targetRect.left + targetRect.width / 2 - 20;
+    const endY = targetRect.top + targetRect.height / 2 - 20;
+    const id = Date.now() + Math.floor(Math.random() * 10000);
+    setFlyingItems((prev) => [
+      ...prev.slice(-2),
+      {
+        id,
+        startX,
+        startY,
+        dx: endX - startX,
+        dy: endY - startY,
+        imageUrl: animSource.imageUrl,
+      },
+    ]);
+    setTimeout(() => {
+      setFlyingItems((prev) => prev.filter((item) => item.id !== id));
+    }, 680);
+  }, []);
+
+  const addToCart = async (
+    productId: string,
+    variantId?: string,
+    quantity = 1,
+    animSource?: CartAnimSource,
+  ) => {
     const data = await apiRequest('/cart/items', {
       method: 'POST',
       body: JSON.stringify({
@@ -139,6 +193,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }),
     });
     setCart(data);
+    triggerCartAnimation(animSource);
     showToast('Added to bag');
   };
 
@@ -197,6 +252,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         bootstrap,
         commerceContext,
         cart,
+        cartAnimPulse,
         refreshCart,
         addToCart,
         updateCartQty,
@@ -213,9 +269,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
+      {flyingItems.map((fly) => (
+        <div
+          key={fly.id}
+          aria-hidden="true"
+          style={
+            {
+              left: `${fly.startX}px`,
+              top: `${fly.startY}px`,
+              '--fly-dx': `${fly.dx}px`,
+              '--fly-dy': `${fly.dy}px`,
+            } as React.CSSProperties
+          }
+          className="tisuka-fly-chip fixed z-50 pointer-events-none h-10 w-10 rounded-full overflow-hidden border-2 border-[#9f2089] bg-white shadow-xl flex items-center justify-center"
+        >
+          {fly.imageUrl ? (
+            <img src={fly.imageUrl} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <span className="text-xs font-bold text-[#9f2089]">+1</span>
+          )}
+        </div>
+      ))}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-xl border border-slate-700">
-          {toast}
+        <div className="animate-toast-in fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 rounded-xl bg-slate-900 px-4 py-3 text-sm font-medium text-white shadow-xl border border-slate-700">
+          <span className="h-2 w-2 rounded-full bg-emerald-400 shrink-0" />
+          <span>{toast}</span>
         </div>
       )}
     </StoreContext.Provider>

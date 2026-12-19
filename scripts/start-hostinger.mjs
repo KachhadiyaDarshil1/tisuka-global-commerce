@@ -264,7 +264,15 @@ async function ensureRemoteDatabaseInitialized() {
     const cols = await prisma.$queryRawUnsafe(
       "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'media_assets' AND column_name = 'data_bytes' LIMIT 1",
     );
-    if (!Array.isArray(cols) || cols.length === 0) {
+    const reviewMediaTbl = await prisma.$queryRawUnsafe(
+      "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'product_review_media' LIMIT 1",
+    );
+    if (
+      !Array.isArray(cols) ||
+      cols.length === 0 ||
+      !Array.isArray(reviewMediaTbl) ||
+      reviewMediaTbl.length === 0
+    ) {
       needsSchemaSync = true;
     }
   } catch {

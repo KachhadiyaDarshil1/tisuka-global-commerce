@@ -970,13 +970,37 @@ export function ReviewsAdminModule() {
           <p className="p-6 text-xs text-slate-500">No customer reviews submitted yet.</p>
         ) : (
           reviews.map((r) => (
-            <div key={r.id} className="p-4 flex justify-between items-center text-xs gap-4">
-              <div>
+            <div key={r.id} className="p-4 flex flex-col sm:flex-row sm:justify-between sm:items-center text-xs gap-4">
+              <div className="space-y-1.5">
                 <p className="font-semibold text-slate-900">{r.title} ({r.rating} ★) — {r.product?.name}</p>
                 <p className="text-slate-600">{r.body}</p>
+                {Array.isArray(r.media) && r.media.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {r.media.map((m: any) =>
+                      m.type === 'VIDEO' ? (
+                        <video
+                          key={m.id}
+                          src={m.url}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="h-20 w-32 rounded-lg border border-slate-200 bg-slate-900 object-cover"
+                        />
+                      ) : (
+                        <a key={m.id} href={m.url} target="_blank" rel="noreferrer">
+                          <img
+                            src={m.url}
+                            alt={r.title}
+                            className="h-16 w-16 rounded-lg border border-slate-200 object-cover"
+                          />
+                        </a>
+                      ),
+                    )}
+                  </div>
+                )}
                 <p className="text-slate-400">By {r.user?.email} • Status: {r.status}</p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex gap-2 shrink-0">
                 <button type="button" onClick={async () => { await apiRequest(`/admin/reviews/${r.id}`, { method: 'PATCH', isAdmin: true, body: JSON.stringify({ status: 'APPROVED' }) }); load(); }} className="rounded-lg bg-emerald-700 px-3 py-1 text-white font-semibold">Approve</button>
                 <button type="button" onClick={async () => { await apiRequest(`/admin/reviews/${r.id}`, { method: 'PATCH', isAdmin: true, body: JSON.stringify({ status: 'REJECTED' }) }); load(); }} className="rounded-lg border border-rose-300 px-3 py-1 text-rose-700 font-semibold">Reject</button>
               </div>

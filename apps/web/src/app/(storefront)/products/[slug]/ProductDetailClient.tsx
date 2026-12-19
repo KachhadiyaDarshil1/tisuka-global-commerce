@@ -12,6 +12,12 @@ import {
   Truck,
   RotateCcw,
   Award,
+  Camera,
+  Video,
+  X,
+  Check,
+  Loader2,
+  Upload,
 } from 'lucide-react';
 import { formatMoney } from '@gcp/shared';
 import { apiRequest } from '@/lib/api';
@@ -34,6 +40,14 @@ export default function ProductDetailPage() {
   const [reviewTitle, setReviewTitle] = useState('');
   const [reviewBody, setReviewBody] = useState('');
   const [reviewRating, setReviewRating] = useState(5);
+  const [reviewMedia, setReviewMedia] = useState<
+    { id?: string; url: string; type: 'IMAGE' | 'VIDEO'; mimeType?: string }[]
+  >([]);
+  const [uploadingMedia, setUploadingMedia] = useState(false);
+  const [reviewMediaErr, setReviewMediaErr] = useState('');
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [addingToBag, setAddingToBag] = useState(false);
+  const [addedToBag, setAddedToBag] = useState(false);
   const [questionText, setQuestionText] = useState('');
 
   const loadProduct = () => {
@@ -76,6 +90,44 @@ export default function ProductDetailPage() {
     setServiceability(res);
   };
 
+  const handleReviewMediaFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    if (!customer) {
+      showToast('Please sign in to upload review photos or videos');
+      return;
+    }
+    setReviewMediaErr('');
+    setUploadingMedia(true);
+    try {
+      const remainingSlots = Math.max(0, 8 - reviewMedia.length);
+      const batch = Array.from(files).slice(0, remainingSlots);
+      for (const file of batch) {
+        const fd = new FormData();
+        fd.append('file', file);
+        const uploaded = await apiRequest('/reviews/media/upload', {
+          method: 'POST',
+          body: fd,
+        });
+        setReviewMedia((prev) => [
+          ...prev,
+          {
+            id: uploaded.id,
+            url: uploaded.url,
+            type: uploaded.type === 'VIDEO' ? 'VIDEO' : 'IMAGE',
+            mimeType: uploaded.mimeType,
+          },
+        ]);
+      }
+      if (files.length > remainingSlots) {
+        setReviewMediaErr('Maximum 8 photos/videos allowed per review.');
+      }
+    } catch (err: any) {
+      setReviewMediaErr(err?.message || 'Failed to upload photo or video');
+    } finally {
+      setUploadingMedia(false);
+    }
+  };
+
   const handleReviewSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customer) {
@@ -89,12 +141,41 @@ export default function ProductDetailPage() {
         rating: reviewRating,
         title: reviewTitle,
         body: reviewBody,
+        media: reviewMedia.map((m) => ({
+          url: m.url,
+          type: m.type,
+          mimeType: m.mimeType,
+        })),
       }),
     });
     setReviewTitle('');
     setReviewBody('');
-    showToast('Review published');
+    setReviewMedia([]);
+    setReviewMediaErr('');
+    showToast('Review published! You can submit another review anytime.');
     loadProduct();
+  };
+
+  const handleAddToBagClick = async (e: React.MouseEvent<HTMLButtonElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    setAddingToBag(true);
+    try {
+      await addToCart(product.id, activeVariant?.id, qty, {
+        rect: {
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+        },
+        imageUrl: activeImage || product.primaryImage,
+      });
+      setAddedToBag(true);
+      setTimeout(() => setAddedToBag(false), 1500);
+    } catch (err: any) {
+      showToast(err.message);
+    } finally {
+      setAddingToBag(false);
+    }
   };
 
   const handleQuestionSubmit = async (e: React.FormEvent) => {
@@ -272,12 +353,30 @@ export default function ProductDetailPage() {
             </div>
             <button
               type="button"
-              disabled={!product.inStock}
-              onClick={() => addToCart(product.id, activeVariant?.id, qty)}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-slate-900 py-3.5 px-6 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-40 transition-colors"
+              disabled={!product.inStock || addingToBag}
+              onClick={handleAddToBagClick}
+              className={`flex-1 inline-flex items-center justify-center gap-2 rounded-xl py-3.5 px-6 text-sm font-semibold text-white disabled:opacity-40 transition-all duration-300 active:scale-95 ${
+                addedToBag
+                  ? 'bg-emerald-600 scale-[1.02] shadow-lg'
+                  : 'bg-slate-900 hover:bg-amber-700 hover:-translate-y-0.5 shadow-sm'
+              }`}
             >
-              <ShoppingBag className="h-4 w-4" />
-              <span>{product.inStock ? 'Add to Bag (Prepaid Checkout)' : 'Out of Stock'}</span>
+              {addingToBag ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : addedToBag ? (
+                <Check className="h-4 w-4 animate-bounce" />
+              ) : (
+                <ShoppingBag className="h-4 w-4" />
+              )}
+              <span>
+                {!product.inStock
+                  ? 'Out of Stock'
+                  : addingToBag
+                    ? 'Adding to Bag...'
+                    : addedToBag
+                      ? 'Added to Bag!'
+                      : 'Add to Bag (Prepaid Checkout)'}
+              </span>
             </button>
             <button
               type="button"
@@ -452,12 +551,42 @@ export default function ProductDetailPage() {
           ) : (
             <div className="space-y-4">
               {product.reviews.map((r: any) => (
-                <div key={r.id} className="rounded-2xl border border-stone-200 bg-white p-4 space-y-2">
+                <div key={r.id} className="rounded-2xl border border-stone-200 bg-white p-4 space-y-2.5 animate-fade-up">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-sm text-slate-900">{r.title}</span>
                     <span className="text-xs font-semibold text-amber-600">{r.rating} ★</span>
                   </div>
                   <p className="text-sm text-slate-700">{r.body}</p>
+                  {Array.isArray(r.media) && r.media.length > 0 && (
+                    <div className="flex flex-wrap gap-2.5 pt-1">
+                      {r.media.map((m: any) =>
+                        m.type === 'VIDEO' ? (
+                          <video
+                            key={m.id || m.url}
+                            src={m.url}
+                            controls
+                            playsInline
+                            preload="metadata"
+                            className="h-32 w-full sm:w-52 rounded-xl border border-stone-200 bg-slate-950 object-cover"
+                          />
+                        ) : (
+                          <button
+                            key={m.id || m.url}
+                            type="button"
+                            onClick={() => setLightboxUrl(m.url)}
+                            className="h-20 w-20 sm:h-24 sm:w-24 rounded-xl overflow-hidden border border-stone-200 hover:scale-105 transition-transform"
+                          >
+                            <img
+                              src={m.url}
+                              alt={r.title}
+                              loading="lazy"
+                              className="h-full w-full object-cover"
+                            />
+                          </button>
+                        ),
+                      )}
+                    </div>
+                  )}
                   <div className="flex items-center gap-2 text-xs text-slate-500">
                     <span>{r.authorName}</span>
                     {r.isVerified && (
@@ -472,7 +601,12 @@ export default function ProductDetailPage() {
           )}
 
           <form onSubmit={handleReviewSubmit} className="rounded-2xl border border-stone-200 bg-white p-5 space-y-3">
-            <h3 className="font-semibold text-sm text-slate-900">Write a Review</h3>
+            <div>
+              <h3 className="font-semibold text-sm text-slate-900">Write a Review</h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Share photos &amp; videos. You can post multiple reviews or updates anytime.
+              </p>
+            </div>
             <select
               value={reviewRating}
               onChange={(e) => setReviewRating(Number(e.target.value))}
@@ -500,7 +634,76 @@ export default function ProductDetailPage() {
               placeholder="Share your experience..."
               className="w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
-            <button className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white">
+
+            {/* Multi Photo & Video Upload */}
+            <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50/70 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-700">
+                  <Camera className="h-4 w-4 text-[#9f2089]" />
+                  <Video className="h-4 w-4 text-[#9f2089]" />
+                  <span>Add Photos &amp; Videos ({reviewMedia.length}/8)</span>
+                </div>
+                <label className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-stone-300 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-stone-100 cursor-pointer transition-colors">
+                  {uploadingMedia ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Upload className="h-3.5 w-3.5" />
+                  )}
+                  <span>{uploadingMedia ? 'Uploading...' : 'Choose Files'}</span>
+                  <input
+                    type="file"
+                    multiple
+                    disabled={uploadingMedia || reviewMedia.length >= 8}
+                    accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,video/quicktime"
+                    onChange={(e) => {
+                      void handleReviewMediaFiles(e.target.files);
+                      e.currentTarget.value = '';
+                    }}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+              {reviewMediaErr && (
+                <p className="text-xs text-rose-600">{reviewMediaErr}</p>
+              )}
+              {reviewMedia.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {reviewMedia.map((m, idx) => (
+                    <div key={`${m.url}-${idx}`} className="relative group">
+                      {m.type === 'VIDEO' ? (
+                        <video
+                          src={m.url}
+                          muted
+                          playsInline
+                          className="h-16 w-24 rounded-lg border border-stone-200 bg-slate-900 object-cover"
+                        />
+                      ) : (
+                        <img
+                          src={m.url}
+                          alt="Uploaded review attachment"
+                          className="h-16 w-16 rounded-lg border border-stone-200 object-cover"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReviewMedia((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label="Remove attachment"
+                        className="absolute -top-1.5 -right-1.5 h-5 w-5 rounded-full bg-slate-900 text-white flex items-center justify-center shadow"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <button
+              disabled={uploadingMedia}
+              className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-[#9f2089] transition-colors disabled:opacity-50"
+            >
               Submit Review
             </button>
           </form>
@@ -554,6 +757,33 @@ export default function ProductDetailPage() {
             ))}
           </div>
         </section>
+      )}
+
+      {/* Lightbox for Customer Review Photos */}
+      {lightboxUrl && (
+        <div
+          onClick={() => setLightboxUrl(null)}
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-up"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-w-3xl w-full animate-scale-in"
+          >
+            <button
+              type="button"
+              onClick={() => setLightboxUrl(null)}
+              aria-label="Close preview"
+              className="absolute -top-10 right-0 rounded-full bg-white/90 p-2 text-slate-900 shadow"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <img
+              src={lightboxUrl}
+              alt="Customer review photo"
+              className="w-full max-h-[82vh] object-contain rounded-2xl bg-black"
+            />
+          </div>
+        </div>
       )}
     </div>
   );

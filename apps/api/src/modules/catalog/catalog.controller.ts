@@ -33,6 +33,7 @@ import {
   UploadedImageFile,
   validateImageUrlInput,
   validateUploadedImage,
+  validateUploadedReviewMedia,
 } from '../../common/media-upload';
 
 @ApiTags('Catalog & Search')
@@ -137,11 +138,53 @@ export class CatalogController {
 
   @ApiBearerAuth()
   @UseGuards(CustomerAuthGuard)
+  @Post('reviews/media/upload')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 25 * 1024 * 1024 } }),
+  )
+  async uploadReviewMedia(@UploadedFile() file: UploadedImageFile) {
+    const validated = validateUploadedReviewMedia(file);
+    const createdMedia = await this.prisma.mediaAsset.create({
+      data: {
+        filename: validated.safeFilename,
+        url: 'pending',
+        mimeType: validated.mimeType,
+        sizeBytes: validated.sizeBytes,
+        altText: validated.safeFilename,
+        folder: 'reviews',
+        dataBytes: Uint8Array.from(validated.buffer),
+      },
+    });
+    const publicUrl = `/api/v1/media/asset/${createdMedia.id}/${validated.safeFilename}`;
+    await this.prisma.mediaAsset.update({
+      where: { id: createdMedia.id },
+      data: { url: publicUrl },
+    });
+    return {
+      success: true,
+      data: {
+        id: createdMedia.id,
+        url: publicUrl,
+        type: validated.mediaType,
+        mimeType: validated.mimeType,
+        filename: validated.safeFilename,
+      },
+    };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(CustomerAuthGuard)
   @Post('reviews')
   async createReview(
     @CurrentCustomer() customer: AuthenticatedCustomer,
     @Body()
-    body: { productId: string; rating: number; title: string; body: string },
+    body: {
+      productId: string;
+      rating: number;
+      title: string;
+      body: string;
+      media?: { url: string; type?: string; mimeType?: string }[];
+    },
   ) {
     const data = await this.catalog.submitReview(customer.userId, body);
     return { success: true, data };
@@ -275,6 +318,7 @@ export class CatalogController {
       include: {
         product: { select: { id: true, name: true, slug: true } },
         user: { select: { id: true, email: true } },
+        media: { orderBy: { sortOrder: 'asc' } },
       },
     });
     return { success: true, data };

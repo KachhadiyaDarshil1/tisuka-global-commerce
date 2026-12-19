@@ -18,9 +18,39 @@ export default function CustomerReviewsPage() {
           <p className="text-sm text-slate-500">You have not written any product reviews yet.</p>
         ) : (
           reviews.map((r: any) => (
-            <div key={r.id} className="py-3 border-b border-stone-100">
-              <p className="font-semibold text-sm">{r.title} ({r.rating} ★)</p>
+            <div key={r.id} className="py-4 border-b border-stone-100 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-sm text-slate-900">{r.title} ({r.rating} ★)</p>
+                {r.product?.slug && (
+                  <a href={`/products/${r.product.slug}`} className="text-xs font-medium text-[#9f2089] hover:underline">
+                    {r.product.name}
+                  </a>
+                )}
+              </div>
               <p className="text-sm text-slate-600">{r.body}</p>
+              {Array.isArray(r.media) && r.media.length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {r.media.map((m: any) =>
+                    m.type === 'VIDEO' ? (
+                      <video
+                        key={m.id}
+                        src={m.url}
+                        controls
+                        playsInline
+                        preload="metadata"
+                        className="h-24 w-36 rounded-lg border border-stone-200 bg-slate-950 object-cover"
+                      />
+                    ) : (
+                      <img
+                        key={m.id}
+                        src={m.url}
+                        alt={r.title}
+                        className="h-20 w-20 rounded-lg border border-stone-200 object-cover"
+                      />
+                    ),
+                  )}
+                </div>
+              )}
             </div>
           ))
         )}

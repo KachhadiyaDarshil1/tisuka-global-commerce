@@ -2326,4 +2326,93 @@ describe('Enterprise E-Commerce E2E API & Security Verification', () => {
       .send({ enable: true })
       .expect(400);
   });
+
+  it('allows customers to submit multiple product reviews with uploaded photos and videos', async () => {
+    const prodList = await request(app.getHttpServer()).get('/api/v1/products?limit=1').expect(200);
+    const targetProd = prodList.body.data.items[0];
+    expect(targetProd?.id).toBeTruthy();
+
+    // Unauthenticated media upload rejected
+    await request(app.getHttpServer())
+      .post('/api/v1/reviews/media/upload')
+      .attach('file', Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]), 'p.png')
+      .expect(401);
+
+    // Upload a PNG photo and MP4 video as authenticated customer
+    const pngBuf = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    ]);
+    const mp4Buf = Buffer.from([
+      0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32,
+    ]);
+
+    const upImg = await request(app.getHttpServer())
+      .post('/api/v1/reviews/media/upload')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .attach('file', pngBuf, 'review-photo.png')
+      .expect(201);
+    expect(upImg.body.data.type).toBe('IMAGE');
+    expect(upImg.body.data.url).toMatch(/^\/api\/v1\/media\/asset\//);
+
+    const upVid = await request(app.getHttpServer())
+      .post('/api/v1/reviews/media/upload')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .attach('file', mp4Buf, 'review-clip.mp4')
+      .expect(201);
+    expect(upVid.body.data.type).toBe('VIDEO');
+    expect(upVid.body.data.url).toMatch(/^\/api\/v1\/media\/asset\//);
+
+    // Verify media binary & Range streaming work
+    await request(app.getHttpServer())
+      .get(upVid.body.data.url)
+      .set('Range', 'bytes=0-3')
+      .expect(206);
+
+    // Submit TWO reviews on the same product from the same customer
+    const r1 = await request(app.getHttpServer())
+      .post('/api/v1/reviews')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        productId: targetProd.id,
+        rating: 5,
+        title: 'Day 1 Unboxing',
+        body: 'Looks great with crisp unboxing photos and video.',
+        media: [
+          { url: upImg.body.data.url, type: 'IMAGE', mimeType: 'image/png' },
+          { url: upVid.body.data.url, type: 'VIDEO', mimeType: 'video/mp4' },
+        ],
+      })
+      .expect(201);
+    expect(r1.body.data.media.length).toBe(2);
+
+    const r2 = await request(app.getHttpServer())
+      .post('/api/v1/reviews')
+      .set('Authorization', `Bearer ${customerToken}`)
+      .send({
+        productId: targetProd.id,
+        rating: 4,
+        title: 'After 2 Weeks Follow-up',
+        body: 'Still working solidly after daily kitchen use.',
+        media: [{ url: upImg.body.data.url, type: 'IMAGE', mimeType: 'image/png' }],
+      })
+      .expect(201);
+    expect(r2.body.data.id).not.toBe(r1.body.data.id);
+
+    // Confirm both reviews + media render on product detail and admin moderation
+    const pdp = await request(app.getHttpServer())
+      .get(`/api/v1/products/${targetProd.slug}`)
+      .expect(200);
+    const titles = (pdp.body.data.reviews || []).map((r: any) => r.title);
+    expect(titles).toContain('Day 1 Unboxing');
+    expect(titles).toContain('After 2 Weeks Follow-up');
+    const day1 = pdp.body.data.reviews.find((r: any) => r.title === 'Day 1 Unboxing');
+    expect(day1.media.length).toBe(2);
+
+    const adminRevs = await request(app.getHttpServer())
+      .get('/api/v1/admin/reviews')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+    const adminDay1 = adminRevs.body.data.find((r: any) => r.id === r1.body.data.id);
+    expect(adminDay1.media.length).toBe(2);
+  });
 });

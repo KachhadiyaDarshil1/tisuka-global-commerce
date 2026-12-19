@@ -28,6 +28,7 @@ export function StoreHeader() {
     bootstrap,
     commerceContext,
     cart,
+    cartAnimPulse,
     customer,
     compareIds,
   } = useStore();
@@ -141,6 +142,7 @@ export function StoreHeader() {
       <div className="bg-slate-50 border-b border-slate-200/80 text-slate-600 text-[11px] sm:text-xs py-1.5 px-3 sm:px-4">
         <div className="mx-auto max-w-7xl flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
+            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
             <span className="truncate">
               100% Prepaid Insured Delivery
@@ -257,16 +259,33 @@ export function StoreHeader() {
           </Link>
           <Link
             href="/cart"
-            className="relative flex flex-col items-center px-2.5 py-1 rounded-lg hover:bg-slate-50 text-slate-800"
+            data-cart-target="true"
+            className="relative flex flex-col items-center px-2.5 py-1 rounded-lg hover:bg-slate-50 text-slate-800 transition-colors group"
           >
-            <ShoppingCart className="h-5 w-5" />
+            <span
+              key={`cart-icon-${cartAnimPulse}`}
+              className={cartAnimPulse > 0 ? 'animate-cart-pop inline-flex' : 'inline-flex'}
+            >
+              <ShoppingCart className="h-5 w-5 transition-transform duration-200 group-hover:scale-110" />
+            </span>
             <span className="hidden lg:block text-[11px] mt-0.5">Cart</span>
             <span
-              className="absolute -top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center tabular-nums"
+              key={`cart-badge-${cartAnimPulse}`}
+              className={`absolute -top-0.5 right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold text-white flex items-center justify-center tabular-nums shadow-sm ${
+                cartAnimPulse > 0 ? 'animate-cart-pop' : ''
+              }`}
               style={{ backgroundColor: 'var(--brand-accent, #9f2089)' }}
             >
               {cart?.itemCount || 0}
             </span>
+            {cartAnimPulse > 0 && (
+              <span
+                key={`cart-plus-${cartAnimPulse}`}
+                className="animate-plus-one pointer-events-none absolute -top-3 right-0 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-bold text-white shadow"
+              >
+                +1
+              </span>
+            )}
           </Link>
         </div>
       </div>
@@ -303,7 +322,7 @@ export function StoreHeader() {
             <Link
               key={`${item.url}-${item.label}`}
               href={item.url}
-              className="whitespace-nowrap py-2 border-b-2 border-transparent hover:border-[var(--brand-accent,#9f2089)] hover:text-slate-950 transition-colors"
+              className="whitespace-nowrap py-2 border-b-2 border-transparent hover:border-[var(--brand-accent,#9f2089)] hover:text-slate-950 hover:-translate-y-0.5 transition-all duration-200"
             >
               {item.label}
             </Link>
@@ -313,7 +332,7 @@ export function StoreHeader() {
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-2">
+        <div className="md:hidden border-t border-slate-200 bg-white px-4 py-3 space-y-2 animate-fade-up">
           <div className="grid grid-cols-2 gap-2">
             {categoryStrip.map((item) => (
               <Link
