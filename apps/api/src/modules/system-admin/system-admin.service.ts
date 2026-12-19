@@ -681,6 +681,65 @@ export class SystemAdminService {
       );
     }
 
+    if (enable && integration.code === 'RAZORPAY') {
+      const apiKeyCred = integration.credentials.find((c) => c.keyName === 'apiKey');
+      const apiSecretCred = integration.credentials.find((c) => c.keyName === 'apiSecret');
+      const keyId = apiKeyCred ? this.crypto.decryptSecret(apiKeyCred.encryptedVal).trim() : '';
+      const keySecret = apiSecretCred
+        ? this.crypto.decryptSecret(apiSecretCred.encryptedVal).trim()
+        : '';
+
+      if (!keyId || !keySecret) {
+        throw new BadRequestException(
+          'Razorpay requires both Key ID (apiKey) and Key Secret (apiSecret).',
+        );
+      }
+      if (!keyId.startsWith('rzp_test_') && !keyId.startsWith('rzp_live_')) {
+        throw new BadRequestException(
+          'Invalid Razorpay Key ID format (must start with rzp_test_ or rzp_live_).',
+        );
+      }
+
+      const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`;
+      let rzpOk = false;
+      let rzpReason = '';
+      try {
+        const res = await fetch('https://api.razorpay.com/v1/orders?count=1', {
+          method: 'GET',
+          headers: { Authorization: authHeader },
+        });
+        if (res.ok) {
+          rzpOk = true;
+        } else {
+          const errJson: any = await res.json().catch(() => null);
+          rzpReason =
+            errJson?.error?.description || `Razorpay API returned HTTP ${res.status}`;
+        }
+      } catch (err: any) {
+        rzpReason = err?.message || 'Unable to reach Razorpay API';
+      }
+
+      if (!rzpOk) {
+        await this.prisma.integration.update({
+          where: { id: integration.id },
+          data: {
+            isEnabled: false,
+            status: 'ERROR',
+            lastTestedAt: new Date(),
+            lastError: rzpReason,
+          },
+        });
+        throw new BadRequestException(`Razorpay connection test failed: ${rzpReason}`);
+      }
+
+      await this.prisma.paymentGateway
+        .updateMany({
+          where: { code: 'RAZORPAY' },
+          data: { isActive: true },
+        })
+        .catch(() => undefined);
+    }
+
     return this.prisma.integration.update({
       where: { id: integration.id },
       data: {

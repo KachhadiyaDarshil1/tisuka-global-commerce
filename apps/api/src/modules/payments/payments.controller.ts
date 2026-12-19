@@ -128,6 +128,26 @@ export class PaymentsController {
 
   @ApiBearerAuth()
   @UseGuards(CustomerAuthGuard)
+  @Post('payments/razorpay/verify')
+  async verifyRazorpayCheckout(
+    @CurrentCustomer() customer: AuthenticatedCustomer,
+    @Body()
+    body: {
+      attemptId: string;
+      razorpayOrderId: string;
+      razorpayPaymentId: string;
+      razorpaySignature: string;
+    },
+  ) {
+    const data = await this.payments.verifyRazorpayCheckoutPayment({
+      ...body,
+      userId: customer.userId,
+    });
+    return { success: true, data };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(CustomerAuthGuard)
   @Post('payments/fail')
   async failPayment(
     @CurrentCustomer() customer: AuthenticatedCustomer,
@@ -164,6 +184,7 @@ export class PaymentsController {
   async webhook(
     @Param('gateway') gateway: string,
     @Headers('x-webhook-signature') signature = '',
+    @Headers('x-razorpay-signature') rzpSignature = '',
     @Req() req: Request & { rawBody?: Buffer },
     @Body() body: any,
   ) {
@@ -173,6 +194,7 @@ export class PaymentsController {
       rawBody,
       signature,
       body,
+      rzpSignature,
     );
     return { success: true, data };
   }

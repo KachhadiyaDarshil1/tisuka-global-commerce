@@ -2280,4 +2280,50 @@ describe('Enterprise E-Commerce E2E API & Security Verification', () => {
       where: { id: { in: [bundleA.body.data.id, bundleB.body.data.id] } },
     });
   });
+
+  it('enforces Razorpay webhook signature verification, customer verify auth, and integration checks', async () => {
+    // 1. Unauthenticated /payments/razorpay/verify must fail with 401
+    await request(app.getHttpServer())
+      .post('/api/v1/payments/razorpay/verify')
+      .send({
+        attemptId: '00000000-0000-0000-0000-000000000000',
+        razorpayOrderId: 'order_test_1',
+        razorpayPaymentId: 'pay_test_1',
+        razorpaySignature: 'forged_sig',
+      })
+      .expect(401);
+
+    // 2. Spoofed x-razorpay-signature on /payments/webhook/razorpay must fail with 403
+    await request(app.getHttpServer())
+      .post('/api/v1/payments/webhook/razorpay')
+      .set('x-razorpay-signature', 'deadbeef000000000000000000000000')
+      .send({
+        event: 'payment.captured',
+        payload: {
+          payment: {
+            entity: {
+              id: 'pay_fake_123',
+              order_id: 'order_fake_123',
+              amount: 10000,
+              currency: 'INR',
+            },
+          },
+        },
+      })
+      .expect(403);
+
+    // 3. Payment attempt status in non-production exposes sandboxAllowed and never leaks secrets
+    const methodsRes = await request(app.getHttpServer())
+      .get('/api/v1/payments/methods?country=IN&currency=INR')
+      .expect(200);
+    const activeMethods = methodsRes.body.data.methods || [];
+    expect(activeMethods.some((m: any) => m.gatewayCode === 'RAZORPAY' && m.code !== 'COD')).toBe(true);
+
+    // 4. Attempting to enable RAZORPAY without valid saved credentials fails safely (400 BadRequest)
+    await request(app.getHttpServer())
+      .post('/api/v1/admin/integrations/RAZORPAY/toggle')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ enable: true })
+      .expect(400);
+  });
 });

@@ -174,4 +174,47 @@ describe('Security, Prepaid-Only Rules & RBAC Unit Tests', () => {
     const expired = crypto.signShippingLabelToken('AUR-100', 'AWB-999', -60);
     expect(crypto.verifyShippingLabelToken(expired, 'AUR-100', 'AWB-999')).toBe(false);
   });
+
+  it('verifies Razorpay checkout and webhook HMAC-SHA256 signatures and rejects forged tokens', () => {
+    const rzpOrderId = 'order_Q1234567890abc';
+    const rzpPaymentId = 'pay_Q1234567890xyz';
+    const keySecret = 'rzp_live_secret_value_for_test';
+    const checkoutPayload = `${rzpOrderId}|${rzpPaymentId}`;
+    const validCheckoutSig = crypto.computeHmacSha256(checkoutPayload, keySecret);
+
+    expect(crypto.verifyHmacSha256(checkoutPayload, validCheckoutSig, keySecret)).toBe(true);
+    expect(
+      crypto.verifyHmacSha256(checkoutPayload, 'f'.repeat(validCheckoutSig.length), keySecret),
+    ).toBe(false);
+    expect(
+      crypto.verifyHmacSha256(`${rzpOrderId}|pay_tampered`, validCheckoutSig, keySecret),
+    ).toBe(false);
+    expect(
+      crypto.verifyHmacSha256(`order_tampered|${rzpPaymentId}`, validCheckoutSig, keySecret),
+    ).toBe(false);
+
+    const webhookBody = JSON.stringify({
+      event: 'payment.captured',
+      payload: {
+        payment: {
+          entity: {
+            id: rzpPaymentId,
+            order_id: rzpOrderId,
+            amount: 149900,
+            currency: 'INR',
+            status: 'captured',
+          },
+        },
+      },
+    });
+    const webhookSecret = 'whsec_test_razorpay_987654';
+    const validWhSig = crypto.computeHmacSha256(webhookBody, webhookSecret);
+    expect(crypto.verifyHmacSha256(webhookBody, validWhSig, webhookSecret)).toBe(true);
+    expect(crypto.verifyHmacSha256(webhookBody.replace('149900', '100'), validWhSig, webhookSecret)).toBe(
+      false,
+    );
+    expect(crypto.verifyHmacSha256(webhookBody, '0'.repeat(validWhSig.length), webhookSecret)).toBe(
+      false,
+    );
+  });
 });

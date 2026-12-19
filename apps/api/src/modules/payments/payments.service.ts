@@ -28,6 +28,93 @@ export class PaymentsService {
     return getGatewayWebhookSecretValue(gatewayCode);
   }
 
+  private async getRazorpayCredentials(): Promise<{
+    keyId: string;
+    keySecret: string;
+    webhookSecret: string;
+  } | null> {
+    const integration = await this.prisma.integration.findUnique({
+      where: { code: 'RAZORPAY' },
+      include: { credentials: true },
+    });
+    if (integration && integration.isEnabled && integration.status === 'CONNECTED') {
+      const keyCred = integration.credentials.find((c) => c.keyName === 'apiKey');
+      const secretCred = integration.credentials.find((c) => c.keyName === 'apiSecret');
+      const whCred = integration.credentials.find((c) => c.keyName === 'webhookSecret');
+      const keyId = keyCred ? this.crypto.decryptSecret(keyCred.encryptedVal).trim() : '';
+      const keySecret = secretCred
+        ? this.crypto.decryptSecret(secretCred.encryptedVal).trim()
+        : '';
+      const webhookSecret = whCred
+        ? this.crypto.decryptSecret(whCred.encryptedVal).trim()
+        : '';
+      if (keyId && keySecret) {
+        return { keyId, keySecret, webhookSecret };
+      }
+    }
+
+    const envKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+    const envSecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+    if (envKeyId && envSecret) {
+      return {
+        keyId: envKeyId,
+        keySecret: envSecret,
+        webhookSecret: (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim(),
+      };
+    }
+    return null;
+  }
+
+  private async callRazorpayApi(
+    method: 'GET' | 'POST',
+    endpoint: string,
+    creds: { keyId: string; keySecret: string },
+    body?: Record<string, any>,
+  ) {
+    const authHeader = `Basic ${Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64')}`;
+    const res = await fetch(`https://api.razorpay.com/v1${endpoint}`, {
+      method,
+      headers: {
+        Authorization: authHeader,
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    const json: any = await res.json().catch(() => null);
+    if (!res.ok) {
+      const msg = json?.error?.description || `Razorpay API returned HTTP ${res.status}`;
+      throw new BadRequestException(`Razorpay error: ${msg}`);
+    }
+    return json;
+  }
+
+  private buildRazorpayCheckoutPayload(params: {
+    keyId: string;
+    orderId: string;
+    amount: any;
+    currencyCode: string;
+    paymentMethod: string;
+    fullName?: string;
+    phone?: string;
+    email?: string;
+  }) {
+    const amountSubunits = Math.round(Number(params.amount) * 100);
+    return {
+      keyId: params.keyId,
+      orderId: params.orderId,
+      amountSubunits,
+      currency: params.currencyCode,
+      name: 'Tisuka',
+      description: `100% Prepaid Order (${params.paymentMethod})`,
+      prefill: {
+        name: params.fullName || '',
+        contact: params.phone || '',
+        email: params.email || '',
+      },
+      preferredMethodHint: params.paymentMethod,
+    };
+  }
+
   async getAvailableMethods(countryCode = 'IN', currencyCode = 'INR') {
     const methods = await this.prisma.paymentMethod.findMany({
       where: { isActive: true, isPrepaid: true },
@@ -147,7 +234,46 @@ export class PaymentsService {
       );
     }
 
-    const gatewayOrderId = `gw_${gateway.code.toLowerCase()}_${crypto.randomUUID().slice(0, 12)}`;
+    let gatewayOrderId = `gw_${gateway.code.toLowerCase()}_${crypto.randomUUID().slice(0, 12)}`;
+    let razorpayCheckout: ReturnType<PaymentsService['buildRazorpayCheckoutPayload']> | null =
+      null;
+
+    if (gateway.code === 'RAZORPAY') {
+      const rzpCreds = await this.getRazorpayCredentials();
+      if (rzpCreds) {
+        const amountSubunits = Math.round(Number(cartSummary.totalAmount) * 100);
+        const rzpOrder = await this.callRazorpayApi('POST', '/orders', rzpCreds, {
+          amount: amountSubunits,
+          currency: cartSummary.currencyCode,
+          receipt: params.checkoutSession.slice(0, 40),
+          notes: {
+            checkoutSession: params.checkoutSession,
+            userId: params.userId,
+            paymentMethod: normalizedMethod,
+          },
+        });
+        gatewayOrderId = rzpOrder.id;
+        const userRec = await this.prisma.user.findUnique({
+          where: { id: params.userId },
+          select: { email: true },
+        });
+        razorpayCheckout = this.buildRazorpayCheckoutPayload({
+          keyId: rzpCreds.keyId,
+          orderId: gatewayOrderId,
+          amount: cartSummary.totalAmount,
+          currencyCode: cartSummary.currencyCode,
+          paymentMethod: normalizedMethod,
+          fullName: params.shippingAddress.fullName,
+          phone: params.shippingAddress.phone,
+          email: userRec?.email,
+        });
+      } else if (process.env.NODE_ENV === 'production') {
+        throw new BadRequestException(
+          'Razorpay is not configured yet. Please save and enable your Razorpay API keys in Seller Hub -> Payment & App Setup.',
+        );
+      }
+    }
+
     const attempt = await this.prisma.paymentAttempt.create({
       data: {
         idempotencyKey: params.idempotencyKey,
@@ -170,6 +296,7 @@ export class PaymentsService {
     return {
       attempt,
       gatewayConfig: gateway.configPublic,
+      razorpayCheckout,
     };
   }
 
@@ -223,6 +350,33 @@ export class PaymentsService {
       };
     }
 
+    let razorpayCheckout: ReturnType<PaymentsService['buildRazorpayCheckoutPayload']> | null =
+      null;
+    if (
+      attempt.gatewayCode === 'RAZORPAY' &&
+      attempt.gatewayOrderId?.startsWith('order_') &&
+      ['PENDING', 'INITIATED'].includes(attempt.status)
+    ) {
+      const rzpCreds = await this.getRazorpayCredentials();
+      if (rzpCreds) {
+        const addr = (attempt.addressSnapshot as any) || {};
+        const userRec = await this.prisma.user.findUnique({
+          where: { id: userId },
+          select: { email: true },
+        });
+        razorpayCheckout = this.buildRazorpayCheckoutPayload({
+          keyId: rzpCreds.keyId,
+          orderId: attempt.gatewayOrderId,
+          amount: attempt.amount,
+          currencyCode: attempt.currencyCode,
+          paymentMethod: attempt.paymentMethod,
+          fullName: addr.fullName,
+          phone: addr.phone,
+          email: userRec?.email,
+        });
+      }
+    }
+
     return {
       id: attempt.id,
       status: attempt.status,
@@ -235,6 +389,9 @@ export class PaymentsService {
       expiresAt: attempt.expiresAt,
       orderNumber: attempt.transaction?.order?.orderNumber || null,
       canRetry: attempt.status === 'FAILED' || attempt.status === 'EXPIRED',
+      razorpayCheckout,
+      sandboxAllowed:
+        process.env.NODE_ENV !== 'production' && !attempt.gatewayOrderId?.startsWith('order_'),
     };
   }
 
@@ -294,6 +451,119 @@ export class PaymentsService {
       paymentMethod: prev.paymentMethod,
       currencyCode: prev.currencyCode,
       shippingAddress: addr,
+    });
+  }
+
+  async verifyRazorpayCheckoutPayment(params: {
+    attemptId: string;
+    userId: string;
+    razorpayOrderId: string;
+    razorpayPaymentId: string;
+    razorpaySignature: string;
+  }) {
+    if (!params.razorpayOrderId || !params.razorpayPaymentId || !params.razorpaySignature) {
+      throw new BadRequestException(
+        'Missing Razorpay order ID, payment ID, or signature',
+      );
+    }
+
+    const attempt = await this.prisma.paymentAttempt.findUnique({
+      where: { id: params.attemptId },
+      include: { transaction: { include: { order: true } } },
+    });
+    if (!attempt) throw new NotFoundException('Payment attempt not found');
+    if (attempt.userId !== params.userId) {
+      throw new ForbiddenException('Access denied for this payment attempt');
+    }
+    if (attempt.gatewayCode !== 'RAZORPAY') {
+      throw new BadRequestException('Attempt is not a Razorpay transaction');
+    }
+    if (attempt.status === 'VERIFIED' && attempt.transaction?.order) {
+      return {
+        alreadyConfirmed: true,
+        order: attempt.transaction.order,
+        transaction: attempt.transaction,
+      };
+    }
+    if (attempt.gatewayOrderId !== params.razorpayOrderId) {
+      throw new ForbiddenException('Razorpay order ID mismatch');
+    }
+
+    const rzpCreds = await this.getRazorpayCredentials();
+    if (!rzpCreds) {
+      throw new BadRequestException('Razorpay credentials are not active');
+    }
+
+    // 1. Verify official Razorpay Checkout HMAC-SHA256(order_id|payment_id, keySecret)
+    const sigValid = this.crypto.verifyHmacSha256(
+      `${params.razorpayOrderId}|${params.razorpayPaymentId}`,
+      params.razorpaySignature,
+      rzpCreds.keySecret,
+    );
+    if (!sigValid) {
+      await this.prisma.systemLog.create({
+        data: {
+          level: 'WARN',
+          module: 'PAYMENTS',
+          message: 'Rejected Razorpay payment with invalid checkout signature',
+          context: {
+            attemptId: attempt.id,
+            razorpayOrderId: params.razorpayOrderId,
+            razorpayPaymentId: params.razorpayPaymentId,
+          },
+        },
+      });
+      throw new ForbiddenException('Invalid Razorpay payment signature');
+    }
+
+    // 2. Authoritative server-to-server check with Razorpay Payments API
+    let rpPayment = await this.callRazorpayApi(
+      'GET',
+      `/payments/${encodeURIComponent(params.razorpayPaymentId)}`,
+      rzpCreds,
+    );
+    if (rpPayment.order_id !== params.razorpayOrderId) {
+      throw new ForbiddenException('Razorpay payment does not match expected order');
+    }
+    const expectedSubunits = Math.round(Number(attempt.amount) * 100);
+    if (
+      Number(rpPayment.amount) !== expectedSubunits ||
+      String(rpPayment.currency || '').toUpperCase() !== attempt.currencyCode.toUpperCase()
+    ) {
+      throw new ForbiddenException('Razorpay payment amount or currency mismatch');
+    }
+    if (rpPayment.status === 'authorized') {
+      rpPayment = await this.callRazorpayApi(
+        'POST',
+        `/payments/${encodeURIComponent(params.razorpayPaymentId)}/capture`,
+        rzpCreds,
+        {
+          amount: expectedSubunits,
+          currency: attempt.currencyCode,
+        },
+      );
+    }
+    if (rpPayment.status !== 'captured') {
+      throw new BadRequestException(
+        `Razorpay payment status is "${rpPayment.status}" and cannot confirm order yet`,
+      );
+    }
+
+    const internalSig = this.computeCaptureSignature({
+      gatewayCode: attempt.gatewayCode,
+      gatewayOrderId: attempt.gatewayOrderId,
+      gatewayPaymentId: params.razorpayPaymentId,
+      amount: attempt.amount.toString(),
+      currencyCode: attempt.currencyCode,
+    });
+
+    return this.verifyAndConfirmPrepaidOrder({
+      attemptId: attempt.id,
+      gatewayPaymentId: params.razorpayPaymentId,
+      signature: internalSig,
+      expectedUserId: params.userId,
+      reportedAmount: Number(rpPayment.amount) / 100,
+      reportedCurrency: rpPayment.currency,
     });
   }
 
@@ -682,37 +952,71 @@ export class PaymentsService {
     gatewayCode: string,
     rawBody: string,
     signature: string,
-    payload: {
-      eventId?: string;
-      event: string;
-      attemptId?: string;
-      gatewayOrderId?: string;
-      gatewayPaymentId?: string;
-      refundId?: string;
-      refundNumber?: string;
-      gatewayRefundRef?: string;
-      gatewayRef?: string;
-      amount?: number;
-      currencyCode?: string;
-      reason?: string;
-    },
+    payload: any,
+    rzpSignature = '',
   ) {
-    const secret = this.getGatewayWebhookSecret(gatewayCode);
-    if (!signature || !this.crypto.verifyHmacSha256(rawBody, signature, secret)) {
+    let normalizedPayload = payload || {};
+    let sigOk = false;
+
+    if (gatewayCode.toUpperCase() === 'RAZORPAY' && rzpSignature) {
+      const rzpCreds = await this.getRazorpayCredentials();
+      const whSecret =
+        rzpCreds?.webhookSecret ||
+        (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim() ||
+        this.getGatewayWebhookSecret('RAZORPAY');
+      sigOk = this.crypto.verifyHmacSha256(rawBody, rzpSignature, whSecret);
+
+      const rpPay = payload?.payload?.payment?.entity;
+      const rpRefund = payload?.payload?.refund?.entity;
+      const rpEvt = String(payload?.event || '');
+      if (rpPay) {
+        normalizedPayload = {
+          eventId: payload?.payload?.payment?.entity?.id
+            ? `${rpEvt}:${payload.payload.payment.entity.id}`
+            : undefined,
+          event:
+            rpEvt === 'order.paid' || rpEvt === 'payment.captured'
+              ? 'payment.captured'
+              : rpEvt === 'payment.failed'
+                ? 'payment.failed'
+                : rpEvt,
+          gatewayOrderId: rpPay.order_id,
+          gatewayPaymentId: rpPay.id,
+          amount: rpPay.amount !== undefined ? Number(rpPay.amount) / 100 : undefined,
+          currencyCode: rpPay.currency,
+          reason: rpPay.error_description || rpPay.error_reason,
+        };
+      } else if (rpRefund) {
+        normalizedPayload = {
+          eventId: `${rpEvt}:${rpRefund.id}`,
+          event: rpEvt,
+          refundNumber: rpRefund.notes?.refundNumber,
+          gatewayRefundRef: rpRefund.id,
+          reason: rpRefund.notes?.reason,
+        };
+      }
+    } else {
+      const secret = this.getGatewayWebhookSecret(gatewayCode);
+      sigOk = Boolean(
+        signature && this.crypto.verifyHmacSha256(rawBody, signature, secret),
+      );
+    }
+
+    if (!sigOk) {
       await this.prisma.systemLog.create({
         data: {
           level: 'WARN',
           module: 'WEBHOOKS',
           message: `Rejected spoofed webhook signature for ${gatewayCode}`,
-          context: { event: payload?.event },
+          context: { event: normalizedPayload?.event },
         },
       });
       throw new ForbiddenException('Webhook signature verification failed');
     }
 
     const inboundEventId =
-      payload.eventId?.trim() ||
-      `${payload.event}:${payload.gatewayOrderId || payload.attemptId || payload.gatewayPaymentId || this.crypto.sha256(rawBody).slice(0, 12)}`;
+      normalizedPayload.eventId?.trim() ||
+      `${normalizedPayload.event}:${normalizedPayload.gatewayOrderId || normalizedPayload.attemptId || normalizedPayload.gatewayPaymentId || this.crypto.sha256(rawBody).slice(0, 12)}`;
     const existingEvt = await this.prisma.inboundWebhookEvent.findUnique({
       where: {
         provider_eventId: {
@@ -729,26 +1033,28 @@ export class PaymentsService {
           eventId: inboundEventId,
           signatureValid: true,
           status: 'PROCESSED',
-          payload: payload as any,
+          payload: normalizedPayload as any,
           processedAt: new Date(),
         },
       }).catch(() => undefined);
     }
 
-    const attempt = payload.attemptId
-      ? await this.prisma.paymentAttempt.findUnique({ where: { id: payload.attemptId } })
-      : payload.gatewayOrderId
+    const attempt = normalizedPayload.attemptId
+      ? await this.prisma.paymentAttempt.findUnique({ where: { id: normalizedPayload.attemptId } })
+      : normalizedPayload.gatewayOrderId
         ? await this.prisma.paymentAttempt.findUnique({
-            where: { gatewayOrderId: payload.gatewayOrderId },
+            where: { gatewayOrderId: normalizedPayload.gatewayOrderId },
           })
         : null;
 
-    if (!attempt) return { ignored: true };
-    if (attempt.gatewayCode.toUpperCase() !== gatewayCode.toUpperCase()) {
+    if (!attempt && normalizedPayload.event !== 'refund.processed' && normalizedPayload.event !== 'refund.failed') {
+      return { ignored: true };
+    }
+    if (attempt && attempt.gatewayCode.toUpperCase() !== gatewayCode.toUpperCase()) {
       throw new ForbiddenException('Gateway mismatch on webhook payload');
     }
 
-    if (payload.event === 'payment.pending') {
+    if (attempt && normalizedPayload.event === 'payment.pending') {
       if (attempt.status === 'VERIFIED') {
         return { ignored: true, status: 'VERIFIED' };
       }
@@ -759,9 +1065,9 @@ export class PaymentsService {
       return { status: updated.status, orderConfirmed: false };
     }
 
-    if (payload.event === 'payment.captured') {
+    if (attempt && normalizedPayload.event === 'payment.captured') {
       const paymentRef =
-        payload.gatewayPaymentId ||
+        normalizedPayload.gatewayPaymentId ||
         attempt.gatewayPaymentId ||
         `pay_${attempt.gatewayCode.toLowerCase()}_${attempt.id.slice(0, 8)}`;
 
@@ -777,32 +1083,32 @@ export class PaymentsService {
         attemptId: attempt.id,
         gatewayPaymentId: paymentRef,
         signature: captureSig,
-        reportedAmount: payload.amount,
-        reportedCurrency: payload.currencyCode,
+        reportedAmount: normalizedPayload.amount,
+        reportedCurrency: normalizedPayload.currencyCode,
       });
     }
 
-    if (payload.event === 'payment.failed') {
+    if (attempt && normalizedPayload.event === 'payment.failed') {
       return this.markPaymentFailed(
         attempt.id,
-        payload.reason || 'Gateway reported payment failure',
+        normalizedPayload.reason || 'Gateway reported payment failure',
       );
     }
 
-    if (payload.event === 'refund.processed' || payload.event === 'refund.failed') {
-      const targetRefund = payload.refundId
-        ? await this.prisma.refund.findUnique({ where: { id: payload.refundId } })
-        : payload.refundNumber
-          ? await this.prisma.refund.findUnique({ where: { refundNumber: payload.refundNumber } })
+    if (normalizedPayload.event === 'refund.processed' || normalizedPayload.event === 'refund.failed') {
+      const targetRefund = normalizedPayload.refundId
+        ? await this.prisma.refund.findUnique({ where: { id: normalizedPayload.refundId } })
+        : normalizedPayload.refundNumber
+          ? await this.prisma.refund.findUnique({ where: { refundNumber: normalizedPayload.refundNumber } })
           : null;
       if (!targetRefund) {
         return { ignored: true, reason: 'Refund record not found' };
       }
       return this.applyVerifiedRefundGatewayOutcome({
         refundId: targetRefund.id,
-        outcome: payload.event === 'refund.processed' ? 'PROCESSED' : 'FAILED',
-        gatewayRef: payload.gatewayRefundRef || payload.gatewayRef,
-        failureReason: payload.reason,
+        outcome: normalizedPayload.event === 'refund.processed' ? 'PROCESSED' : 'FAILED',
+        gatewayRef: normalizedPayload.gatewayRefundRef || normalizedPayload.gatewayRef,
+        failureReason: normalizedPayload.reason,
         actorEmail: `webhook:${gatewayCode.toLowerCase()}`,
       });
     }
@@ -933,6 +1239,32 @@ export class PaymentsService {
     }
 
     const refundNumber = `REF-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
+
+    // Dispatch live Razorpay refund API if original payment is a real Razorpay payment ID
+    let rzpRefundRes: any = null;
+    if (
+      txRecord.gatewayCode === 'RAZORPAY' &&
+      txRecord.gatewayReference?.startsWith('pay_') &&
+      !txRecord.gatewayReference.startsWith('pay_sbx_')
+    ) {
+      const rzpCreds = await this.getRazorpayCredentials();
+      if (rzpCreds) {
+        rzpRefundRes = await this.callRazorpayApi(
+          'POST',
+          `/payments/${encodeURIComponent(txRecord.gatewayReference)}/refund`,
+          rzpCreds,
+          {
+            amount: Math.round(reqAmt * 100),
+            notes: {
+              refundNumber,
+              orderNumber: order.orderNumber,
+              reason: body.reason,
+            },
+          },
+        );
+      }
+    }
+
     const refund = await this.prisma.$transaction(async (tx) => {
       const ref = await tx.refund.create({
         data: {
@@ -943,6 +1275,7 @@ export class PaymentsService {
           currencyCode: order.currencyCode,
           type: body.type || (reqAmt >= Number(order.totalAmount) ? 'FULL' : 'PARTIAL'),
           status: 'PROCESSING',
+          gatewayRef: rzpRefundRes?.id || null,
           reason: body.reason,
           approvedBy: adminId,
           attemptCount: 1,
@@ -957,6 +1290,7 @@ export class PaymentsService {
           amount: reqAmt,
           currencyCode: order.currencyCode,
           status: 'PROCESSING',
+          gatewayRefundRef: rzpRefundRes?.id || null,
           reason: body.reason,
         },
       });
@@ -984,8 +1318,19 @@ export class PaymentsService {
         refundNumber: refund.refundNumber,
         amount: Number(refund.amount),
         status: refund.status,
+        gatewayRefundRef: rzpRefundRes?.id || null,
       },
     });
+
+    if (rzpRefundRes?.status === 'processed' && rzpRefundRes?.id) {
+      return this.applyVerifiedRefundGatewayOutcome({
+        refundId: refund.id,
+        outcome: 'PROCESSED',
+        gatewayRef: rzpRefundRes.id,
+        adminUserId: adminId,
+        actorEmail,
+      });
+    }
 
     return refund;
   }

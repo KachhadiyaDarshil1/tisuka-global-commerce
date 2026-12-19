@@ -1389,9 +1389,18 @@ export function IntegrationsAdminModule() {
   const [selectedCode, setSelectedCode] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
+  const [webhookSecret, setWebhookSecret] = useState('');
+  const [savingCreds, setSavingCreds] = useState(false);
+  const [errMsg, setErrMsg] = useState('');
+  const [copiedWh, setCopiedWh] = useState(false);
   const [whName, setWhName] = useState('');
   const [whUrl, setWhUrl] = useState('');
   const [msg, setMsg] = useState('');
+
+  const razorpayWebhookUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/api/v1/payments/webhook/razorpay`
+      : 'https://tisuka.store/api/v1/payments/webhook/razorpay';
 
   const load = () => {
     apiRequest('/admin/integrations', { isAdmin: true }).then(setData).catch(() => undefined);
@@ -1401,6 +1410,30 @@ export function IntegrationsAdminModule() {
   return (
     <div className="space-y-6">
       {msg && <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs text-amber-900">{msg}</div>}
+      {errMsg && <div className="rounded-xl bg-rose-50 border border-rose-200 p-3 text-xs text-rose-700">{errMsg}</div>}
+      <div className="rounded-2xl bg-[#fdf4fb] border border-[#f2cceb] p-4 text-xs text-slate-700 space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-bold text-[#7d186b]">Razorpay Live & Test Setup (100% Prepaid Only)</p>
+          <button
+            type="button"
+            onClick={() => {
+              if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                navigator.clipboard.writeText(razorpayWebhookUrl);
+                setCopiedWh(true);
+                setTimeout(() => setCopiedWh(false), 2000);
+              }
+            }}
+            className="rounded-lg bg-white border border-[#e6b3dd] px-3 py-1 font-semibold text-[#7d186b] hover:bg-[#faf0f8]"
+          >
+            {copiedWh ? 'Copied Webhook URL!' : 'Copy Webhook URL'}
+          </button>
+        </div>
+        <ol className="list-decimal pl-4 space-y-1 text-[11px] text-slate-600">
+          <li>In Razorpay Dashboard &rarr; <strong>Account &amp; Settings &rarr; API Keys</strong>, generate a Key ID (<code className="bg-white px-1 rounded">rzp_test_...</code> or <code className="bg-white px-1 rounded">rzp_live_...</code>) and Key Secret.</li>
+          <li>Click <strong>Configure Keys</strong> on the <strong>Razorpay</strong> card below, save your keys, then click <strong>Test &amp; Enable</strong> to validate credentials with Razorpay API.</li>
+          <li>In Razorpay &rarr; <strong>Webhooks</strong>, add <code className="bg-white px-1.5 py-0.5 rounded break-all">{razorpayWebhookUrl}</code> for <code className="bg-white px-1 rounded">payment.captured</code>, <code className="bg-white px-1 rounded">payment.failed</code>, <code className="bg-white px-1 rounded">order.paid</code>, and <code className="bg-white px-1 rounded">refund.processed</code>, and save the Webhook Secret below.</li>
+        </ol>
+      </div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {data.integrations.map((integ: any) => (
           <div key={integ.id} className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 text-xs">
@@ -1414,10 +1447,24 @@ export function IntegrationsAdminModule() {
               </span>
             </div>
             <div className="flex gap-2">
-              <button type="button" onClick={() => setSelectedCode(integ.code)} className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold">Configure Keys</button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedCode(integ.code);
+                  setApiKey('');
+                  setApiSecret('');
+                  setWebhookSecret('');
+                  setErrMsg('');
+                }}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold"
+              >
+                Configure Keys
+              </button>
               <button
                 type="button"
                 onClick={async () => {
+                  setErrMsg('');
+                  setMsg('');
                   try {
                     await apiRequest(`/admin/integrations/${integ.code}/toggle`, {
                       method: 'POST',
@@ -1427,7 +1474,7 @@ export function IntegrationsAdminModule() {
                     setMsg(`${integ.name} updated`);
                     load();
                   } catch (e: any) {
-                    setMsg(e.message);
+                    setErrMsg(e.message);
                   }
                 }}
                 className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white"
@@ -1443,23 +1490,81 @@ export function IntegrationsAdminModule() {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            await apiRequest(`/admin/integrations/${selectedCode}/credentials`, {
-              method: 'PUT',
-              isAdmin: true,
-              body: JSON.stringify({ credentials: { apiKey, apiSecret } }),
-            });
-            setApiKey('');
-            setApiSecret('');
-            setSelectedCode('');
-            setMsg(`Encrypted AES-256-GCM credentials saved for ${selectedCode}`);
-            load();
+            setSavingCreds(true);
+            setErrMsg('');
+            setMsg('');
+            try {
+              const credentials: Record<string, string> = {
+                apiKey: apiKey.trim(),
+                apiSecret: apiSecret.trim(),
+              };
+              if (webhookSecret.trim()) {
+                credentials.webhookSecret = webhookSecret.trim();
+              }
+              await apiRequest(`/admin/integrations/${selectedCode}/credentials`, {
+                method: 'PUT',
+                isAdmin: true,
+                body: JSON.stringify({ credentials }),
+              });
+              setApiKey('');
+              setApiSecret('');
+              setWebhookSecret('');
+              setSelectedCode('');
+              setMsg(`Encrypted AES-256-GCM credentials saved for ${selectedCode}. Click "Test & Enable" to activate.`);
+              load();
+            } catch (err: any) {
+              setErrMsg(err?.message || `Failed to save credentials for ${selectedCode}`);
+            } finally {
+              setSavingCreds(false);
+            }
           }}
           className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3 max-w-lg text-xs"
         >
-          <h3 className="font-bold text-sm">Configure {selectedCode} Credentials</h3>
-          <input required placeholder="API Key / Client ID" value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-          <input required type="password" placeholder="API Secret / Webhook Signing Key" value={apiSecret} onChange={(e) => setApiSecret(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
-          <button className="rounded-lg bg-amber-600 px-4 py-2 font-semibold text-white">Encrypt & Save Credentials</button>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-bold text-sm">Configure {selectedCode} Credentials</h3>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCode('');
+                setApiKey('');
+                setApiSecret('');
+                setWebhookSecret('');
+              }}
+              className="text-slate-500 hover:text-slate-800"
+            >
+              Cancel
+            </button>
+          </div>
+          <input
+            required
+            placeholder={selectedCode === 'RAZORPAY' ? 'Razorpay Key ID (rzp_test_... or rzp_live_...)' : 'API Key / Client ID'}
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+          />
+          <input
+            required
+            type="password"
+            placeholder={selectedCode === 'RAZORPAY' ? 'Razorpay Key Secret' : 'API Secret / Signing Key'}
+            value={apiSecret}
+            onChange={(e) => setApiSecret(e.target.value)}
+            className="w-full rounded-lg border border-slate-300 px-3 py-2"
+          />
+          {selectedCode === 'RAZORPAY' && (
+            <input
+              type="password"
+              placeholder="Razorpay Webhook Secret (Optional, recommended for live webhooks)"
+              value={webhookSecret}
+              onChange={(e) => setWebhookSecret(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2"
+            />
+          )}
+          <button
+            disabled={savingCreds}
+            className="rounded-lg bg-amber-600 px-4 py-2 font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+          >
+            {savingCreds ? 'Saving...' : 'Encrypt & Save Credentials'}
+          </button>
         </form>
       )}
 
