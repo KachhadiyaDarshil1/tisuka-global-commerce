@@ -257,19 +257,28 @@ async function ensureRemoteDatabaseInitialized() {
   const { PrismaClient } = require(path.join(rootDir, 'node_modules/@prisma/client'));
   const prisma = new PrismaClient();
   let needsBootstrap = false;
+  let needsSchemaSync = false;
   try {
     const roleCount = await prisma.role.count();
     if (roleCount === 0) needsBootstrap = true;
+    const cols = await prisma.$queryRawUnsafe(
+      "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'media_assets' AND column_name = 'data_bytes' LIMIT 1",
+    );
+    if (!Array.isArray(cols) || cols.length === 0) {
+      needsSchemaSync = true;
+    }
   } catch {
     needsBootstrap = true;
   } finally {
     await prisma.$disconnect().catch(() => undefined);
   }
 
-  if (needsBootstrap) {
+  if (needsBootstrap || needsSchemaSync) {
     bootingState = 'INITIALIZING_POSTGRES_SCHEMA';
     console.log(
-      '[Tisuka Hostinger Runtime] Empty/uninitialized PostgreSQL detected — pushing schema & seeding...',
+      needsBootstrap
+        ? '[Tisuka Hostinger Runtime] Empty/uninitialized PostgreSQL detected — pushing schema & seeding...'
+        : '[Tisuka Hostinger Runtime] Updating PostgreSQL schema...',
     );
     await runNodeBinary('node_modules/prisma/build/index.js', [
       'db',
@@ -277,13 +286,17 @@ async function ensureRemoteDatabaseInitialized() {
       '--schema=packages/db/prisma/schema.prisma',
       '--skip-generate',
     ]);
-    await runNodeBinary('packages/db/scripts/apply-constraints.mjs', []);
-    await runNodeBinary(
-      'node_modules/tsx/dist/cli.mjs',
-      ['prisma/seed.ts'],
-      path.join(rootDir, 'packages/db'),
-    );
-    console.log('[Tisuka Hostinger Runtime] PostgreSQL schema, constraints, and initial data seeded.');
+    if (needsBootstrap) {
+      await runNodeBinary('packages/db/scripts/apply-constraints.mjs', []);
+      await runNodeBinary(
+        'node_modules/tsx/dist/cli.mjs',
+        ['prisma/seed.ts'],
+        path.join(rootDir, 'packages/db'),
+      );
+      console.log('[Tisuka Hostinger Runtime] PostgreSQL schema, constraints, and initial data seeded.');
+    } else {
+      console.log('[Tisuka Hostinger Runtime] PostgreSQL schema synced.');
+    }
   }
 
   return true;

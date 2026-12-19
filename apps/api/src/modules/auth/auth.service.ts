@@ -41,24 +41,54 @@ export class AuthService {
     await this.redis.del(`bf:${key}`);
   }
 
-  async registerCustomer(input: {
-    email: string;
-    password: string;
-    firstName: string;
-    lastName: string;
-    phone?: string;
-    preferredCountry?: string;
-    preferredCurrency?: string;
-  }) {
-    const email = input.email.trim().toLowerCase();
+  private async isChannelDeliveryConfigured(channel: 'EMAIL' | 'SMS'): Promise<boolean> {
+    const codes =
+      channel === 'SMS'
+        ? ['SMS_PROVIDER', 'SMS', 'WHATSAPP', 'WHATSAPP_BUSINESS']
+        : ['SMTP', 'TRANSACTIONAL_EMAIL'];
+    const count = await this.prisma.integration.count({
+      where: {
+        code: { in: codes },
+        status: 'CONNECTED',
+        isEnabled: true,
+      },
+    });
+    return count > 0;
+  }
+
+  async registerCustomer(
+    input: {
+      email: string;
+      password: string;
+      firstName: string;
+      lastName: string;
+      phone?: string;
+      preferredCountry?: string;
+      preferredCurrency?: string;
+      guestToken?: string;
+    },
+    meta: { ipAddress?: string; userAgent?: string } = {},
+  ) {
+    const email = (input.email || '').trim().toLowerCase();
+    const phone = input.phone?.trim() || null;
+    if (!email || !email.includes('@')) {
+      throw new BadRequestException('Please enter a valid email address');
+    }
+    if (!input.password || input.password.length < 8) {
+      throw new BadRequestException('Password must be at least 8 characters');
+    }
+    if (!input.firstName?.trim() || !input.lastName?.trim()) {
+      throw new BadRequestException('First name and last name are required');
+    }
+
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
       throw new ConflictException('An account with this email already exists');
     }
 
-    if (input.phone) {
+    if (phone) {
       const existingPhone = await this.prisma.user.findUnique({
-        where: { phone: input.phone.trim() },
+        where: { phone },
       });
       if (existingPhone) {
         throw new ConflictException('An account with this phone already exists');
@@ -67,11 +97,12 @@ export class AuthService {
 
     const passwordHash = await this.crypto.hashPassword(input.password);
     const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+    const deliveryConfigured = await this.isChannelDeliveryConfigured('EMAIL');
 
     const user = await this.prisma.user.create({
       data: {
         email,
-        phone: input.phone?.trim() || null,
+        phone,
         passwordHash,
         preferredCountry: input.preferredCountry || 'IN',
         preferredCurrency: input.preferredCurrency || 'INR',
@@ -105,9 +136,17 @@ export class AuthService {
       data: {
         toEmail: email,
         subject: 'Verify your Tisuka account',
-        status: 'QUEUED',
+        status: deliveryConfigured ? 'QUEUED' : 'PENDING_CREDENTIALS',
       },
     });
+
+    // When no email provider is active in production, sign the new buyer in
+    // immediately so registration never traps them on an undeliverable OTP screen.
+    let sessionTokens: { accessToken: string; refreshToken: string } | null = null;
+    if (!deliveryConfigured) {
+      const sess = await this.issueCustomerSession(user, meta, input.guestToken);
+      sessionTokens = { accessToken: sess.accessToken, refreshToken: sess.refreshToken };
+    }
 
     return {
       user: {
@@ -118,6 +157,8 @@ export class AuthService {
         emailVerified: Boolean(user.emailVerifiedAt),
       },
       verificationRequired: true,
+      deliveryConfigured,
+      ...(sessionTokens ? sessionTokens : {}),
       devOtpPreview: process.env.NODE_ENV !== 'production' ? otpCode : undefined,
     };
   }
@@ -168,18 +209,38 @@ export class AuthService {
   }
 
   async requestOtp(input: { target: string; channel?: 'EMAIL' | 'SMS'; purpose?: string }) {
-    const target = input.target.trim().toLowerCase();
+    const rawTarget = (input.target || '').trim();
+    const target = rawTarget.toLowerCase();
+    if (!target) {
+      throw new BadRequestException('Email or phone number is required');
+    }
+    const channel: 'EMAIL' | 'SMS' = input.channel || (target.includes('@') ? 'EMAIL' : 'SMS');
+    const purpose = input.purpose || 'LOGIN_OTP';
+
     const user = await this.prisma.user.findFirst({
-      where: { OR: [{ email: target }, { phone: target }] },
+      where: { OR: [{ email: target }, { phone: rawTarget }, { phone: target }] },
     });
+    if (purpose === 'LOGIN_OTP' && !user) {
+      throw new NotFoundException('No account found for this email or phone. Please create an account first.');
+    }
+
+    const deliveryConfigured = await this.isChannelDeliveryConfigured(channel);
+    if (process.env.NODE_ENV === 'production' && !deliveryConfigured) {
+      return {
+        sent: false,
+        deliveryConfigured: false,
+        message: `${channel === 'SMS' ? 'SMS/WhatsApp' : 'Email'} OTP delivery is not configured yet. Please sign in with your Email & Password.`,
+      };
+    }
+
     const code = String(Math.floor(100000 + Math.random() * 900000));
 
     await this.prisma.userVerification.create({
       data: {
         userId: user?.id,
         target,
-        channel: input.channel || (target.includes('@') ? 'EMAIL' : 'SMS'),
-        purpose: input.purpose || 'LOGIN_OTP',
+        channel,
+        purpose,
         codeHash: this.crypto.sha256(code),
         expiresAt: new Date(Date.now() + 10 * 60 * 1000),
       },
@@ -187,6 +248,7 @@ export class AuthService {
 
     return {
       sent: true,
+      deliveryConfigured,
       devOtpPreview: process.env.NODE_ENV !== 'production' ? code : undefined,
     };
   }
@@ -332,9 +394,17 @@ export class AuthService {
 
   async requestPasswordReset(emailInput: string) {
     const email = emailInput.trim().toLowerCase();
+    const deliveryConfigured = await this.isChannelDeliveryConfigured('EMAIL');
+    if (process.env.NODE_ENV === 'production' && !deliveryConfigured) {
+      return {
+        requested: false,
+        deliveryConfigured: false,
+        message: 'Email reset delivery is not configured yet. Please contact store support for password recovery.',
+      };
+    }
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user) {
-      return { requested: true };
+      return { requested: true, deliveryConfigured };
     }
     const token = this.crypto.randomToken(24);
     await this.prisma.passwordReset.create({
@@ -346,6 +416,7 @@ export class AuthService {
     });
     return {
       requested: true,
+      deliveryConfigured,
       devResetToken: process.env.NODE_ENV !== 'production' ? token : undefined,
     };
   }

@@ -63,8 +63,21 @@ export class AuthController {
       preferredCountry?: string;
       preferredCurrency?: string;
     },
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
   ) {
-    const data = await this.authService.registerCustomer(body);
+    const guestToken = req.headers['x-guest-token'] as string | undefined;
+    const data = await this.authService.registerCustomer(
+      { ...body, guestToken },
+      {
+        ipAddress: req.ip,
+        userAgent: req.headers['user-agent'],
+      },
+    );
+    if (data.accessToken) {
+      const csrfToken = this.issueAuthAndCsrfCookies(res, data.accessToken);
+      return { success: true, data: { ...data, csrfToken } };
+    }
     return { success: true, data };
   }
 

@@ -77,8 +77,57 @@ export function ProductsAdminModule() {
   };
 
   const [varForm, setVarForm] = useState({ sku: '', title: '', price: '', mrp: '', color: '', size: '', material: '', capacity: '' });
-  const [imgForm, setImgForm] = useState({ url: '', altText: '' });
+  const [imgForm, setImgForm] = useState({ url: '', altText: '', isPrimary: true });
+  const [uploadingCreateImg, setUploadingCreateImg] = useState(false);
+  const [uploadingEditImg, setUploadingEditImg] = useState(false);
+  const [addingImgUrl, setAddingImgUrl] = useState(false);
   const [vidForm, setVidForm] = useState({ url: '', title: '', thumbnailUrl: '' });
+
+  const handleUploadCreateImage = async (file: File) => {
+    setErrMsg('');
+    setUploadingCreateImg(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      if (form.name.trim()) fd.append('altText', form.name.trim());
+      fd.append('folder', 'products');
+      const asset = await apiRequest('/admin/media/upload', {
+        method: 'POST',
+        isAdmin: true,
+        body: fd,
+      });
+      setForm((prev) => ({ ...prev, imageUrl: asset.url }));
+      setMsg('Product image uploaded');
+    } catch (err: any) {
+      setErrMsg(err?.message || 'Failed to upload image.');
+    } finally {
+      setUploadingCreateImg(false);
+    }
+  };
+
+  const handleUploadProductImage = async (file: File) => {
+    if (!editing) return;
+    setErrMsg('');
+    setUploadingEditImg(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('altText', imgForm.altText.trim() || editing.name);
+      fd.append('isPrimary', String(Boolean(imgForm.isPrimary)));
+      await apiRequest(`/admin/products/${editing.id}/images/upload`, {
+        method: 'POST',
+        isAdmin: true,
+        body: fd,
+      });
+      setImgForm({ url: '', altText: '', isPrimary: false });
+      setMsg('Product image uploaded and added');
+      load();
+    } catch (err: any) {
+      setErrMsg(err?.message || 'Failed to upload product image.');
+    } finally {
+      setUploadingEditImg(false);
+    }
+  };
   const [bundleCompId, setBundleCompId] = useState('');
   const [bundleQty, setBundleQty] = useState('1');
   const [bundleDisc, setBundleDisc] = useState('10');
@@ -201,10 +250,41 @@ export function ProductsAdminModule() {
             {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
           </select>
           <input placeholder="Initial Stock On Hand" type="number" value={form.stockOnHand} onChange={(e) => setForm({ ...form, stockOnHand: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
-          <input placeholder="Image URL" value={form.imageUrl} onChange={(e) => setForm({ ...form, imageUrl: e.target.value })} className="rounded-lg border border-slate-300 px-3 py-2" />
+          <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-800">Product Main Photo (Upload PNG/JPG/WebP or paste URL)</span>
+              <label className="cursor-pointer rounded-lg bg-[#9f2089] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90">
+                <span>{uploadingCreateImg ? 'Uploading...' : 'Upload Photo'}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  disabled={uploadingCreateImg}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleUploadCreateImage(f);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+            <div className="flex items-center gap-3">
+              <img
+                src={form.imageUrl || '/images/products/placeholder.svg'}
+                alt="Preview"
+                className="h-14 w-14 rounded-lg border border-slate-200 bg-white object-cover shrink-0"
+              />
+              <input
+                placeholder="Or paste Image URL (https://... or /images/...)"
+                value={form.imageUrl}
+                onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
+                className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2"
+              />
+            </div>
+          </div>
           <input placeholder="Short Description" value={form.shortDescription} onChange={(e) => setForm({ ...form, shortDescription: e.target.value })} className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
           <textarea required rows={3} placeholder="Full Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="sm:col-span-2 rounded-lg border border-slate-300 px-3 py-2" />
-          <button className="sm:col-span-2 rounded-xl bg-amber-600 py-2.5 font-semibold text-white">Create Product</button>
+          <button className="sm:col-span-2 rounded-xl bg-[#9f2089] py-2.5 font-semibold text-white hover:opacity-90">Create Product</button>
         </form>
       )}
 
@@ -300,17 +380,125 @@ export function ProductsAdminModule() {
 
             <div className="space-y-3">
               <div className="space-y-2">
-                <p className="font-bold">Images & Alt Text ({editing.images?.length || 0})</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-bold">Product Images ({editing.images?.length || 0})</p>
+                  <label className="cursor-pointer rounded-lg bg-[#9f2089] px-3 py-1 text-[11px] font-semibold text-white hover:opacity-90">
+                    <span>{uploadingEditImg ? 'Uploading...' : '+ Upload Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      disabled={uploadingEditImg}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleUploadProductImage(f);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
                 {(editing.images || []).map((img: any) => (
-                  <div key={img.id} className="flex justify-between bg-white rounded px-2 py-1 border border-slate-200">
-                    <span className="truncate">{img.altText || img.url}</span>
-                    <button type="button" onClick={async () => { await apiRequest(`/admin/products/images/${img.id}`, { method: 'DELETE', isAdmin: true }); setMsg('Image removed'); load(); }} className="text-rose-600">×</button>
+                  <div key={img.id} className="flex items-center justify-between gap-2 bg-white rounded-lg p-1.5 border border-slate-200">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <img src={img.url} alt={img.altText || editing.name} className="h-10 w-10 rounded object-cover border border-slate-100 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-slate-800">{img.altText || img.url}</p>
+                        {img.isPrimary ? (
+                          <span className="inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                            Main Photo
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setErrMsg('');
+                              try {
+                                await apiRequest(`/admin/products/images/${img.id}/primary`, { method: 'PATCH', isAdmin: true });
+                                setMsg('Main product photo updated');
+                                load();
+                              } catch (err: any) {
+                                setErrMsg(err?.message || 'Failed to update main photo.');
+                              }
+                            }}
+                            className="text-[10px] font-semibold text-[#9f2089] hover:underline"
+                          >
+                            Set as Main
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setErrMsg('');
+                        try {
+                          await apiRequest(`/admin/products/images/${img.id}`, { method: 'DELETE', isAdmin: true });
+                          setMsg('Image removed');
+                          load();
+                        } catch (err: any) {
+                          setErrMsg(err?.message || 'Failed to delete image.');
+                        }
+                      }}
+                      className="px-1.5 text-rose-600 font-bold"
+                      title="Delete image"
+                    >
+                      ×
+                    </button>
                   </div>
                 ))}
-                <div className="flex gap-1">
-                  <input placeholder="Image URL" value={imgForm.url} onChange={(e) => setImgForm({ ...imgForm, url: e.target.value })} className="w-1/2 rounded border bg-white px-2 py-1" />
-                  <input placeholder="Alt Text" value={imgForm.altText} onChange={(e) => setImgForm({ ...imgForm, altText: e.target.value })} className="w-1/3 rounded border bg-white px-2 py-1" />
-                  <button type="button" onClick={async () => { if (!imgForm.url) return; await apiRequest(`/admin/products/${editing.id}/images`, { method: 'POST', isAdmin: true, body: JSON.stringify({ url: imgForm.url, altText: imgForm.altText || editing.name }) }); setImgForm({ url: '', altText: '' }); setMsg('Image added'); load(); }} className="rounded bg-slate-900 text-white px-2 font-semibold">+ Img</button>
+                <div className="space-y-1.5 rounded-lg border border-slate-200 bg-white p-2">
+                  <div className="flex flex-wrap sm:flex-nowrap gap-1.5">
+                    <input
+                      placeholder="Or paste Image URL (https://... or /images/...)"
+                      value={imgForm.url}
+                      onChange={(e) => setImgForm({ ...imgForm, url: e.target.value })}
+                      className="flex-1 min-w-0 rounded border border-slate-300 bg-white px-2 py-1"
+                    />
+                    <input
+                      placeholder="Alt Text (optional)"
+                      value={imgForm.altText}
+                      onChange={(e) => setImgForm({ ...imgForm, altText: e.target.value })}
+                      className="w-full sm:w-32 rounded border border-slate-300 bg-white px-2 py-1"
+                    />
+                    <button
+                      type="button"
+                      disabled={addingImgUrl || !imgForm.url.trim()}
+                      onClick={async () => {
+                        if (!imgForm.url.trim()) return;
+                        setErrMsg('');
+                        setAddingImgUrl(true);
+                        try {
+                          await apiRequest(`/admin/products/${editing.id}/images`, {
+                            method: 'POST',
+                            isAdmin: true,
+                            body: JSON.stringify({
+                              url: imgForm.url.trim(),
+                              altText: imgForm.altText.trim() || editing.name,
+                              isPrimary: Boolean(imgForm.isPrimary),
+                            }),
+                          });
+                          setImgForm({ url: '', altText: '', isPrimary: false });
+                          setMsg('Image added to product');
+                          load();
+                        } catch (err: any) {
+                          setErrMsg(err?.message || 'Failed to add image URL.');
+                        } finally {
+                          setAddingImgUrl(false);
+                        }
+                      }}
+                      className="rounded bg-slate-900 text-white px-3 py-1 font-semibold disabled:opacity-40"
+                    >
+                      {addingImgUrl ? 'Saving...' : '+ Add URL'}
+                    </button>
+                  </div>
+                  <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(imgForm.isPrimary)}
+                      onChange={(e) => setImgForm({ ...imgForm, isPrimary: e.target.checked })}
+                    />
+                    <span>Set uploaded / added photo as Main Product Image</span>
+                  </label>
                 </div>
               </div>
 

@@ -3,14 +3,20 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
   Patch,
   Post,
   Put,
   Query,
+  Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { PERMISSIONS, slugify } from '@gcp/shared';
 import { CmsService } from './cms.service';
 import {
@@ -20,6 +26,10 @@ import {
   RequirePermissions,
 } from '../../common/auth-context';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  UploadedImageFile,
+  validateUploadedImage,
+} from '../../common/media-upload';
 
 @ApiTags('CMS, Visual Website Builder & Blog')
 @Controller('api/v1')
@@ -324,7 +334,21 @@ export class CmsController {
   @RequirePermissions(PERMISSIONS.MEDIA_MANAGE)
   @Get('admin/media')
   async adminMedia() {
-    const data = await this.prisma.mediaAsset.findMany({ orderBy: { createdAt: 'desc' } });
+    const data = await this.prisma.mediaAsset.findMany({
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        filename: true,
+        url: true,
+        mimeType: true,
+        sizeBytes: true,
+        width: true,
+        height: true,
+        altText: true,
+        folder: true,
+        createdAt: true,
+      },
+    });
     return { success: true, data };
   }
 
@@ -342,7 +366,82 @@ export class CmsController {
         altText: body.altText || body.filename,
         folder: body.folder || 'general',
       },
+      select: {
+        id: true,
+        filename: true,
+        url: true,
+        mimeType: true,
+        sizeBytes: true,
+        altText: true,
+        folder: true,
+        createdAt: true,
+      },
     });
     return { success: true, data };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(AdminAuthGuard)
+  @RequirePermissions(PERMISSIONS.PRODUCTS_EDIT)
+  @Post('admin/media/upload')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 4 * 1024 * 1024 } }),
+  )
+  async adminUploadMedia(
+    @UploadedFile() file: UploadedImageFile,
+    @Body() body: { altText?: string; folder?: string },
+  ) {
+    const validated = validateUploadedImage(file);
+    const created = await this.prisma.mediaAsset.create({
+      data: {
+        filename: validated.safeFilename,
+        url: 'pending',
+        mimeType: validated.mimeType,
+        sizeBytes: validated.sizeBytes,
+        altText: body?.altText?.trim() || validated.safeFilename,
+        folder: body?.folder?.trim() || 'products',
+        dataBytes: Uint8Array.from(validated.buffer),
+      },
+    });
+    const publicUrl = `/api/v1/media/asset/${created.id}/${validated.safeFilename}`;
+    const updated = await this.prisma.mediaAsset.update({
+      where: { id: created.id },
+      data: { url: publicUrl },
+      select: {
+        id: true,
+        filename: true,
+        url: true,
+        mimeType: true,
+        sizeBytes: true,
+        altText: true,
+        folder: true,
+        createdAt: true,
+      },
+    });
+    return { success: true, data: updated };
+  }
+
+  @Get('media/asset/:id')
+  async getMediaAssetBare(@Param('id') id: string, @Res() res: Response) {
+    return this.serveMediaAsset(id, res);
+  }
+
+  @Get('media/asset/:id/:filename')
+  async getMediaAssetNamed(@Param('id') id: string, @Res() res: Response) {
+    return this.serveMediaAsset(id, res);
+  }
+
+  private async serveMediaAsset(id: string, res: Response) {
+    const asset = await this.prisma.mediaAsset.findUnique({
+      where: { id },
+      select: { mimeType: true, dataBytes: true },
+    });
+    if (!asset || !asset.dataBytes) {
+      throw new NotFoundException('Media asset not found');
+    }
+    res.setHeader('Content-Type', asset.mimeType || 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(Buffer.from(asset.dataBytes));
   }
 }

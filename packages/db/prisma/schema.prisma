@@ -1621,6 +1621,7 @@ model MediaAsset {
   height     Int?
   altText    String?  @map("alt_text")
   folder     String   @default("general")
+  dataBytes  Bytes?   @map("data_bytes")
   createdAt  DateTime @default(now()) @map("created_at")
 
   @@map("media_assets")

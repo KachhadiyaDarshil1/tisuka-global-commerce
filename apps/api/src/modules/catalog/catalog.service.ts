@@ -128,7 +128,7 @@ export class CatalogService {
       ...(needsPostFilter ? {} : { skip: (page - 1) * limit, take: limit }),
       include: {
         brand: true,
-        images: { orderBy: { sortOrder: 'asc' } },
+        images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }] },
         variants: { where: { isActive: true } },
         categories: { include: { category: true } },
         inventoryItems: true,
@@ -278,7 +278,10 @@ export class CatalogService {
       brand: p.brand
         ? { id: p.brand.id, name: p.brand.name, slug: p.brand.slug }
         : null,
-      primaryImage: p.images?.[0]?.url || '/images/products/placeholder.svg',
+      primaryImage:
+        p.images?.find((i: any) => i.isPrimary)?.url ||
+        p.images?.[0]?.url ||
+        '/images/products/placeholder.svg',
       images: (p.images || []).map((img: any) => ({
         id: img.id,
         url: img.url,
@@ -338,7 +341,7 @@ export class CatalogService {
       where: { slug },
       include: {
         brand: true,
-        images: { orderBy: { sortOrder: 'asc' } },
+        images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }] },
         videos: { orderBy: { sortOrder: 'asc' } },
         variants: { where: { isActive: true } },
         categories: { include: { category: true } },
@@ -383,7 +386,7 @@ export class CatalogService {
       take: 4,
       include: {
         brand: true,
-        images: { orderBy: { sortOrder: 'asc' } },
+        images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }] },
         variants: { where: { isActive: true } },
         inventoryItems: true,
         categories: { include: { category: true } },
@@ -633,7 +636,7 @@ export class CatalogService {
       orderBy: { updatedAt: 'desc' },
       include: {
         brand: true,
-        images: { orderBy: { sortOrder: 'asc' } },
+        images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }, { createdAt: 'asc' }] },
         videos: { orderBy: { sortOrder: 'asc' } },
         variants: true,
         categories: { include: { category: true } },

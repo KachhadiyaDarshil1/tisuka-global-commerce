@@ -10,8 +10,11 @@ import {
   Post,
   Put,
   Query,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { PERMISSIONS } from '@gcp/shared';
 import { CatalogService } from './catalog.service';
@@ -26,6 +29,11 @@ import {
   RequirePermissions,
 } from '../../common/auth-context';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  UploadedImageFile,
+  validateImageUrlInput,
+  validateUploadedImage,
+} from '../../common/media-upload';
 
 @ApiTags('Catalog & Search')
 @Controller('api/v1')
@@ -383,17 +391,124 @@ export class CatalogController {
   @Post('admin/products/:id/images')
   async adminAddImage(
     @Param('id') productId: string,
-    @Body() body: { url: string; altText: string; isPrimary?: boolean },
+    @Body() body: { url: string; altText?: string; isPrimary?: boolean },
   ) {
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+      include: { images: true },
+    });
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+    const cleanUrl = validateImageUrlInput(body.url);
+    const hasOnlyPlaceholder =
+      product.images.length === 0 ||
+      (product.images.length === 1 && product.images[0].url.includes('placeholder.svg'));
+    const makePrimary = Boolean(body.isPrimary) || hasOnlyPlaceholder;
+
+    if (makePrimary && product.images.length > 0) {
+      await this.prisma.productImage.updateMany({
+        where: { productId },
+        data: { isPrimary: false },
+      });
+    }
+
     const data = await this.prisma.productImage.create({
       data: {
         productId,
-        url: body.url,
-        altText: body.altText,
-        isPrimary: Boolean(body.isPrimary),
+        url: cleanUrl,
+        altText: body.altText?.trim() || product.name,
+        sortOrder: makePrimary ? 0 : product.images.length,
+        isPrimary: makePrimary,
       },
     });
     return { success: true, data };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(AdminAuthGuard)
+  @RequirePermissions(PERMISSIONS.PRODUCTS_EDIT)
+  @Post('admin/products/:id/images/upload')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 4 * 1024 * 1024 } }),
+  )
+  async adminUploadProductImage(
+    @Param('id') productId: string,
+    @UploadedFile() file: UploadedImageFile,
+    @Body() body: { altText?: string; isPrimary?: string | boolean },
+  ) {
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+      include: { images: true },
+    });
+    if (!product) {
+      throw new NotFoundException('Product not found');
+    }
+    const validated = validateUploadedImage(file);
+    const createdMedia = await this.prisma.mediaAsset.create({
+      data: {
+        filename: validated.safeFilename,
+        url: 'pending',
+        mimeType: validated.mimeType,
+        sizeBytes: validated.sizeBytes,
+        altText: body?.altText?.trim() || product.name,
+        folder: 'products',
+        dataBytes: Uint8Array.from(validated.buffer),
+      },
+    });
+    const publicUrl = `/api/v1/media/asset/${createdMedia.id}/${validated.safeFilename}`;
+    await this.prisma.mediaAsset.update({
+      where: { id: createdMedia.id },
+      data: { url: publicUrl },
+    });
+
+    const hasOnlyPlaceholder =
+      product.images.length === 0 ||
+      (product.images.length === 1 && product.images[0].url.includes('placeholder.svg'));
+    const makePrimary =
+      body?.isPrimary === true ||
+      body?.isPrimary === 'true' ||
+      hasOnlyPlaceholder;
+
+    if (makePrimary && product.images.length > 0) {
+      await this.prisma.productImage.updateMany({
+        where: { productId },
+        data: { isPrimary: false },
+      });
+    }
+
+    const image = await this.prisma.productImage.create({
+      data: {
+        productId,
+        url: publicUrl,
+        altText: body?.altText?.trim() || product.name,
+        sortOrder: makePrimary ? 0 : product.images.length,
+        isPrimary: makePrimary,
+      },
+    });
+    return { success: true, data: image };
+  }
+
+  @ApiBearerAuth()
+  @UseGuards(AdminAuthGuard)
+  @RequirePermissions(PERMISSIONS.PRODUCTS_EDIT)
+  @Patch('admin/products/images/:imageId/primary')
+  async adminSetPrimaryImage(@Param('imageId') imageId: string) {
+    const target = await this.prisma.productImage.findUnique({ where: { id: imageId } });
+    if (!target) {
+      throw new NotFoundException('Product image not found');
+    }
+    await this.prisma.$transaction([
+      this.prisma.productImage.updateMany({
+        where: { productId: target.productId },
+        data: { isPrimary: false },
+      }),
+      this.prisma.productImage.update({
+        where: { id: imageId },
+        data: { isPrimary: true, sortOrder: 0 },
+      }),
+    ]);
+    return { success: true, data: { updated: true } };
   }
 
   @ApiBearerAuth()
