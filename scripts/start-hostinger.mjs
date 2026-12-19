@@ -255,55 +255,85 @@ async function ensureRemoteDatabaseInitialized() {
   }
 
   const { PrismaClient } = require(path.join(rootDir, 'node_modules/@prisma/client'));
-  const prisma = new PrismaClient();
-  let needsBootstrap = false;
-  let needsSchemaSync = false;
-  try {
-    const roleCount = await prisma.role.count();
-    if (roleCount === 0) needsBootstrap = true;
-    const cols = await prisma.$queryRawUnsafe(
-      "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'media_assets' AND column_name = 'data_bytes' LIMIT 1",
-    );
-    const reviewMediaTbl = await prisma.$queryRawUnsafe(
-      "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'product_review_media' LIMIT 1",
-    );
-    if (
-      !Array.isArray(cols) ||
-      cols.length === 0 ||
-      !Array.isArray(reviewMediaTbl) ||
-      reviewMediaTbl.length === 0
-    ) {
-      needsSchemaSync = true;
+  async function checkSchemaState() {
+    const prisma = new PrismaClient();
+    let needsBootstrap = false;
+    let needsSchemaSync = false;
+    try {
+      const roleCount = await prisma.role.count();
+      if (roleCount === 0) needsBootstrap = true;
+      const cols = await prisma.$queryRawUnsafe(
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'media_assets' AND column_name = 'data_bytes' LIMIT 1",
+      );
+      const reviewMediaTbl = await prisma.$queryRawUnsafe(
+        "SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'product_review_media' LIMIT 1",
+      );
+      if (
+        !Array.isArray(cols) ||
+        cols.length === 0 ||
+        !Array.isArray(reviewMediaTbl) ||
+        reviewMediaTbl.length === 0
+      ) {
+        needsSchemaSync = true;
+      }
+    } catch {
+      needsBootstrap = true;
+    } finally {
+      await prisma.$disconnect().catch(() => undefined);
     }
-  } catch {
-    needsBootstrap = true;
-  } finally {
-    await prisma.$disconnect().catch(() => undefined);
+    return { needsBootstrap, needsSchemaSync };
   }
+
+  let { needsBootstrap, needsSchemaSync } = await checkSchemaState();
 
   if (needsBootstrap || needsSchemaSync) {
     bootingState = 'INITIALIZING_POSTGRES_SCHEMA';
-    console.log(
-      needsBootstrap
-        ? '[Tisuka Hostinger Runtime] Empty/uninitialized PostgreSQL detected — pushing schema & seeding...'
-        : '[Tisuka Hostinger Runtime] Updating PostgreSQL schema...',
-    );
-    await runNodeBinary('node_modules/prisma/build/index.js', [
-      'db',
-      'push',
-      '--schema=packages/db/prisma/schema.prisma',
-      '--skip-generate',
-    ]);
-    if (needsBootstrap) {
-      await runNodeBinary('packages/db/scripts/apply-constraints.mjs', []);
-      await runNodeBinary(
-        'node_modules/tsx/dist/cli.mjs',
-        ['prisma/seed.ts'],
-        path.join(rootDir, 'packages/db'),
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      // Stagger simultaneous Hostinger workers so one worker completes DDL first
+      if (attempt === 1) {
+        await new Promise((r) => setTimeout(r, Math.floor(Math.random() * 1200)));
+        const recheck = await checkSchemaState();
+        needsBootstrap = recheck.needsBootstrap;
+        needsSchemaSync = recheck.needsSchemaSync;
+        if (!needsBootstrap && !needsSchemaSync) {
+          console.log('[Tisuka Hostinger Runtime] PostgreSQL schema already synced by peer worker.');
+          break;
+        }
+      }
+
+      console.log(
+        needsBootstrap
+          ? `[Tisuka Hostinger Runtime] Empty/uninitialized PostgreSQL detected — pushing schema & seeding (attempt ${attempt}/3)...`
+          : `[Tisuka Hostinger Runtime] Updating PostgreSQL schema (attempt ${attempt}/3)...`,
       );
-      console.log('[Tisuka Hostinger Runtime] PostgreSQL schema, constraints, and initial data seeded.');
-    } else {
-      console.log('[Tisuka Hostinger Runtime] PostgreSQL schema synced.');
+      try {
+        await runNodeBinary('node_modules/prisma/build/index.js', [
+          'db',
+          'push',
+          '--schema=packages/db/prisma/schema.prisma',
+          '--skip-generate',
+        ]);
+        if (needsBootstrap) {
+          await runNodeBinary('packages/db/scripts/apply-constraints.mjs', []);
+          await runNodeBinary(
+            'node_modules/tsx/dist/cli.mjs',
+            ['prisma/seed.ts'],
+            path.join(rootDir, 'packages/db'),
+          );
+          console.log('[Tisuka Hostinger Runtime] PostgreSQL schema, constraints, and initial data seeded.');
+        } else {
+          console.log('[Tisuka Hostinger Runtime] PostgreSQL schema synced.');
+        }
+        break;
+      } catch (err) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const afterErr = await checkSchemaState();
+        if (!afterErr.needsBootstrap && !afterErr.needsSchemaSync) {
+          console.log('[Tisuka Hostinger Runtime] PostgreSQL schema synced by concurrent worker.');
+          break;
+        }
+        if (attempt === 3) throw err;
+      }
     }
   }
 
@@ -369,6 +399,7 @@ bootstrapInProcess().catch((err) => {
   bootingError = err?.message || 'Startup error';
   readyResolve?.();
   console.error('[Tisuka Hostinger Runtime] Startup failed:', err);
+  setTimeout(() => process.exit(1), 500);
 });
 
 async function shutdown(signal) {
