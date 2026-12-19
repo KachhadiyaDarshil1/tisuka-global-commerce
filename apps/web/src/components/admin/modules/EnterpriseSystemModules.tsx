@@ -1405,8 +1405,8 @@ export function IntegrationsAdminModule() {
       : 'https://tisuka.store/api/v1/payments/webhook/razorpay';
   const shiprocketWebhookUrl =
     typeof window !== 'undefined'
-      ? `${window.location.origin}/api/v1/shipping/webhook/shiprocket`
-      : 'https://tisuka.store/api/v1/shipping/webhook/shiprocket';
+      ? `${window.location.origin}/api/v1/courier-events/track`
+      : 'https://tisuka.store/api/v1/courier-events/track';
 
   const load = () => {
     apiRequest('/admin/integrations', { isAdmin: true }).then(setData).catch(() => undefined);
@@ -1460,7 +1460,7 @@ export function IntegrationsAdminModule() {
         <ol className="list-decimal pl-4 space-y-1 text-[11px] text-slate-600">
           <li>In Shiprocket Dashboard &rarr; <strong>Settings &rarr; API &rarr; Configure API User</strong>, create an API User Email &amp; Password (different from your main dashboard login).</li>
           <li>Click <strong>Configure Keys</strong> on <strong>Shiprocket Logistics</strong> below, enter API User Email, Password, your Shiprocket Pickup Location nickname (e.g. <code className="bg-white px-1 rounded">Primary</code>), and save.</li>
-          <li>Click <strong>Test &amp; Enable</strong> to verify authentication &amp; sync your Pickup Locations. In Shiprocket Webhooks, point tracking updates to <code className="bg-white px-1.5 py-0.5 rounded break-all">{shiprocketWebhookUrl}</code> with your optional <code className="bg-white px-1 rounded">x-api-key</code> Webhook Secret.</li>
+          <li>Click <strong>Test &amp; Enable</strong> to verify authentication &amp; sync your Pickup Locations. In Shiprocket Webhooks, paste <code className="bg-white px-1.5 py-0.5 rounded break-all">{shiprocketWebhookUrl}</code> (neutral path required by Shiprocket) and match the optional <code className="bg-white px-1 rounded">x-api-key</code> Webhook Token saved below.</li>
         </ol>
       </div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">

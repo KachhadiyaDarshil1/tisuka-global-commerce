@@ -2468,5 +2468,30 @@ describe('Enterprise E-Commerce E2E API & Security Verification', () => {
       expect(whRes.body.data.status).toBe('PROCESSED');
       expect(whRes.body.data.shipmentStatus).toBe('OUT_FOR_DELIVERY');
     }
+
+    // 5. Shiprocket-compliant neutral endpoint (/api/v1/courier-events/track) supports GET health, empty ping (200),
+    // rejects forged tracking payload without secret (403), and acknowledges sample test AWB with HTTP 200 when authorized
+    await request(app.getHttpServer())
+      .get('/api/v1/courier-events/track')
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/courier-events/track')
+      .send({})
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/courier-events/track')
+      .set('x-api-key', 'forged-token')
+      .send({ awb: 'TEST_AWB_999', current_status: 'IN TRANSIT' })
+      .expect(403);
+
+    const testPingPayload = { awb: 'TEST_SAMPLE_AWB_001', current_status: 'IN TRANSIT' };
+    const testPingRes = await request(app.getHttpServer())
+      .post('/api/v1/courier-events/track')
+      .set('x-webhook-signature', signCourierWebhook('SHIPROCKET', testPingPayload))
+      .send(testPingPayload)
+      .expect(200);
+    expect(testPingRes.body.data.verified).toBe(true);
   });
 });

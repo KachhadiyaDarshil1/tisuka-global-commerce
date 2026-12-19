@@ -73,8 +73,11 @@ export class CsrfGuard implements CanActivate {
 
     const reqPath = (req.path || req.originalUrl || '').split('?')[0];
 
-    // Payment and courier webhooks authenticate via independent HMAC-SHA256 signatures over rawBody
-    if (/^\/api\/v1\/(payments|shipping)\/webhook\/[a-z0-9_-]+$/i.test(reqPath)) {
+    // Payment and courier webhooks authenticate via independent HMAC-SHA256 signatures or carrier API keys
+    if (
+      /^\/api\/v1\/(payments|shipping)\/webhook\/[a-z0-9_-]+$/i.test(reqPath) ||
+      reqPath === '/api/v1/courier-events/track'
+    ) {
       return true;
     }
 

@@ -601,6 +601,7 @@ export class JobsService implements OnModuleDestroy {
     signature: string,
     payload: Record<string, any>,
     apiKeyHeader = '',
+    options?: { allowTestAck?: boolean },
   ) {
     const provider = carrierCode.trim().toUpperCase();
     const secret = getCourierWebhookSecretValue(provider);
@@ -634,6 +635,14 @@ export class JobsService implements OnModuleDestroy {
     }
 
     const normalizedPayload = await this.normalizeCourierPayload(provider, payload);
+    const trackingNumber = String(normalizedPayload.trackingNumber || '').trim();
+    if (options?.allowTestAck && (!trackingNumber || payload?.is_test === true)) {
+      return {
+        verified: true,
+        testAck: true,
+        provider,
+      };
+    }
 
     const eventId =
       String(normalizedPayload.eventId || '').trim() ||
@@ -669,7 +678,11 @@ export class JobsService implements OnModuleDestroy {
         });
 
     try {
-      const outcome = await this.applyCourierShipmentEvent(provider, normalizedPayload);
+      const outcome = await this.applyCourierShipmentEvent(
+        provider,
+        normalizedPayload,
+        Boolean(options?.allowTestAck),
+      );
       await this.prisma.inboundWebhookEvent.update({
         where: { id: eventRecord.id },
         data: { status: 'PROCESSED', processedAt: new Date(), errorMessage: null },
@@ -742,9 +755,16 @@ export class JobsService implements OnModuleDestroy {
     };
   }
 
-  private async applyCourierShipmentEvent(provider: string, payload: Record<string, any>) {
+  private async applyCourierShipmentEvent(
+    provider: string,
+    payload: Record<string, any>,
+    allowTestAck = false,
+  ) {
     const trackingNumber = String(payload.trackingNumber || '').trim();
     if (!trackingNumber) {
+      if (allowTestAck) {
+        return { verified: true, testAck: true };
+      }
       throw new BadRequestException('trackingNumber is required in courier webhook payload');
     }
     const shipment = await this.prisma.shipment.findUnique({
@@ -752,6 +772,9 @@ export class JobsService implements OnModuleDestroy {
       include: { order: true },
     });
     if (!shipment) {
+      if (allowTestAck) {
+        return { trackingNumber, verified: true, ignoredUnknownAwb: true };
+      }
       throw new NotFoundException(`Shipment ${trackingNumber} not found`);
     }
 

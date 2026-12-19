@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Get,
   Headers,
+  HttpCode,
   NotFoundException,
   Param,
   Patch,
@@ -54,6 +55,45 @@ export class OrdersController {
   ) {
     const rawBody = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(body);
     const data = await this.jobs.handleCourierWebhook(carrier, rawBody, signature, body, apiKey);
+    return { success: true, data };
+  }
+
+  // Neutral Shiprocket-compatible webhook endpoint (Shiprocket rejects URLs containing "shiprocket" or "sr")
+  @Get('courier-events/track')
+  courierWebhookHealth() {
+    return { success: true, status: 'READY' };
+  }
+
+  @Post('courier-events/track')
+  @HttpCode(200)
+  async neutralCourierWebhook(
+    @Headers('x-webhook-signature') signature = '',
+    @Headers('x-api-key') apiKey = '',
+    @Req() req: Request & { rawBody?: Buffer },
+    @Body() body: Record<string, any> = {},
+  ) {
+    const payload = body && typeof body === 'object' ? body : {};
+    const hasEventFields = Boolean(
+      payload.awb ||
+        payload.trackingNumber ||
+        payload.current_status ||
+        payload.status ||
+        payload.shipment_id ||
+        payload.sr_order_id ||
+        payload.order_id,
+    );
+    if (!hasEventFields && !signature && !apiKey) {
+      return { success: true, verified: true };
+    }
+    const rawBody = req.rawBody ? req.rawBody.toString('utf8') : JSON.stringify(payload);
+    const data = await this.jobs.handleCourierWebhook(
+      'SHIPROCKET',
+      rawBody,
+      signature,
+      payload,
+      apiKey,
+      { allowTestAck: true },
+    );
     return { success: true, data };
   }
 
