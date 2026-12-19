@@ -43,29 +43,29 @@ export function AccountShell({
   }
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-10">
-      <div className="grid lg:grid-cols-12 gap-8">
-        <aside className="lg:col-span-3 space-y-2">
-          <div className="rounded-2xl border border-stone-200 bg-white p-4 mb-3">
+    <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8 py-6 sm:py-10">
+      <div className="grid lg:grid-cols-12 gap-6 sm:gap-8">
+        <aside className="lg:col-span-3 min-w-0 space-y-2">
+          <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4">
             <p className="font-semibold text-slate-900">
               {customer.profile?.firstName} {customer.profile?.lastName}
             </p>
             <p className="text-xs text-slate-500 truncate">{customer.email}</p>
             {customer.loyaltyAccount && (
-              <p className="mt-2 text-xs font-semibold text-amber-700">
+              <p className="mt-1.5 text-xs font-semibold text-[#9f2089]">
                 {customer.loyaltyAccount.tier} Member • {customer.loyaltyAccount.pointsBalance} pts
               </p>
             )}
           </div>
-          <nav className="rounded-2xl border border-stone-200 bg-white p-2 space-y-1">
+          <nav className="rounded-xl border border-slate-200 bg-white p-2 flex lg:block overflow-x-auto no-scrollbar gap-1.5 lg:space-y-1">
             {ACCOUNT_LINKS.map((l) => (
               <Link
                 key={l.href}
                 href={l.href}
-                className={`block rounded-xl px-3 py-2 text-sm font-medium transition-colors ${
+                className={`shrink-0 whitespace-nowrap block rounded-lg px-3 py-1.5 lg:py-2 text-xs sm:text-sm font-medium transition-colors ${
                   pathname === l.href
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-700 hover:bg-stone-100'
+                    ? 'bg-[#9f2089] text-white'
+                    : 'text-slate-700 hover:bg-slate-100'
                 }`}
               >
                 {l.label}
@@ -74,14 +74,14 @@ export function AccountShell({
             <button
               type="button"
               onClick={logoutCustomer}
-              className="w-full text-left rounded-xl px-3 py-2 text-sm font-medium text-rose-600 hover:bg-rose-50"
+              className="shrink-0 whitespace-nowrap lg:w-full text-left rounded-lg px-3 py-1.5 lg:py-2 text-xs sm:text-sm font-medium text-rose-600 hover:bg-rose-50"
             >
               Sign Out
             </button>
           </nav>
         </aside>
-        <div className="lg:col-span-9 space-y-6">
-          <h1 className="font-editorial text-3xl font-bold text-slate-900">{title}</h1>
+        <div className="lg:col-span-9 min-w-0 space-y-5">
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900">{title}</h1>
           {children}
         </div>
       </div>

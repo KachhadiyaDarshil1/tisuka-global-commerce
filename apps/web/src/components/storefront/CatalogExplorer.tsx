@@ -306,9 +306,9 @@ export function CatalogExplorer({
             )}
           </div>
           {loading ? (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-5 animate-pulse">
-              {[1, 2, 3, 4, 5, 6].map((n) => (
-                <div key={n} className="h-72 rounded-xl bg-slate-100" />
+            <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-5 animate-pulse">
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                <div key={n} className="h-64 sm:h-72 rounded-xl bg-slate-100" />
               ))}
             </div>
           ) : products.length === 0 ? (
@@ -322,7 +322,7 @@ export function CatalogExplorer({
             </div>
           ) : (
             <>
-              <div className="grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-2.5 sm:gap-5">
                 {products.map((p) => (
                   <ProductCard key={p.id} product={p} />
                 ))}

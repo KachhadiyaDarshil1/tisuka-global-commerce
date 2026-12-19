@@ -158,13 +158,13 @@ export function ProductsAdminModule() {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search products or SKU..."
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs w-56 focus:border-[#9f2089] focus:outline-none"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs w-full sm:w-56 focus:border-[#9f2089] focus:outline-none"
           />
           <button
             type="button"

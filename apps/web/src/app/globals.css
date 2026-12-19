@@ -11,11 +11,13 @@
   --brand-body-font: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, sans-serif;
 }
 
+html,
 body {
   background-color: var(--brand-bg);
   color: var(--brand-text);
   font-family: var(--brand-body-font);
   -webkit-font-smoothing: antialiased;
+  overflow-x: clip;
 }
 
 .font-editorial {

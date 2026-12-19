@@ -184,7 +184,7 @@ export function AdminShell({
   };
 
   return (
-    <div className="min-h-screen bg-[#f5f6fa] flex">
+    <div className="min-h-screen bg-[#f5f6fa] flex pb-16 lg:pb-0">
       {mobileNavOpen && (
         <div
           onClick={() => setMobileNavOpen(false)}
@@ -330,6 +330,48 @@ export function AdminShell({
 
         <main className="flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 space-y-5">{children}</main>
       </div>
+
+      {/* Mobile Bottom Seller Hub Bar */}
+      <nav
+        aria-label="Mobile Seller Hub Navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 grid grid-cols-4 h-16 px-1 shadow-[0_-2px_10px_rgba(0,0,0,0.04)]"
+      >
+        <Link
+          href="/admin"
+          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            pathname === '/admin' ? 'text-[#9f2089] font-semibold' : 'text-slate-600'
+          }`}
+        >
+          <Home className="h-5 w-5" />
+          <span>Home</span>
+        </Link>
+        <Link
+          href="/admin/orders"
+          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            pathname === '/admin/orders' ? 'text-[#9f2089] font-semibold' : 'text-slate-600'
+          }`}
+        >
+          <ShoppingBag className="h-5 w-5" />
+          <span>Orders</span>
+        </Link>
+        <Link
+          href="/admin/products"
+          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            pathname === '/admin/products' ? 'text-[#9f2089] font-semibold' : 'text-slate-600'
+          }`}
+        >
+          <Package className="h-5 w-5" />
+          <span>Catalog</span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => setMobileNavOpen(true)}
+          className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-slate-600"
+        >
+          <Menu className="h-5 w-5" />
+          <span>Menu</span>
+        </button>
+      </nav>
     </div>
   );
 }

@@ -139,26 +139,26 @@ export function StoreHeader() {
     >
       {/* Slim Trust & Locale Utility Row */}
       <div className="bg-slate-50 border-b border-slate-200/80 text-slate-600 text-[11px] sm:text-xs py-1.5 px-3 sm:px-4">
-        <div className="mx-auto max-w-7xl flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
+        <div className="mx-auto max-w-7xl flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
             <span className="truncate">
-              100% Prepaid Insured Delivery • Direct From {brandName}
+              100% Prepaid Insured Delivery
             </span>
           </div>
-          <div className="flex items-center gap-3 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-4 shrink-0">
             <Link
               href="/track-order"
-              className="hover:text-slate-950 flex items-center gap-1 whitespace-nowrap"
+              className="hidden sm:flex hover:text-slate-950 items-center gap-1 whitespace-nowrap"
             >
               <PackageSearch className="h-3.5 w-3.5" />
               <span>Track Order</span>
             </Link>
-            <Link href="/contact" className="hover:text-slate-950 hidden sm:inline whitespace-nowrap">
+            <Link href="/contact" className="hover:text-slate-950 hidden md:inline whitespace-nowrap">
               Help
             </Link>
             <div className="flex items-center gap-1">
-              <Globe className="h-3.5 w-3.5 text-slate-500" />
+              <Globe className="h-3.5 w-3.5 text-slate-500 shrink-0" />
               <select
                 aria-label="Select Country and Currency"
                 value={`${country}:${currency}`}
@@ -166,7 +166,7 @@ export function StoreHeader() {
                   const [c, cur] = e.target.value.split(':');
                   setLocale(c, cur);
                 }}
-                className="bg-transparent text-slate-700 font-medium border border-slate-300 rounded px-1.5 py-0.5 text-[11px] focus:outline-none"
+                className="max-w-[125px] sm:max-w-none bg-transparent text-slate-700 font-medium border border-slate-300 rounded px-1.5 py-0.5 text-[11px] focus:outline-none truncate"
               >
                 {countries.map((c) => (
                   <option key={c.code} value={`${c.code}:${c.defaultCurrency}`}>
@@ -201,7 +201,7 @@ export function StoreHeader() {
         </div>
 
         {/* Wide Central Search Bar (Desktop & Tablet) */}
-        <div className="relative flex-1 max-w-xl hidden md:block">
+        <div className="relative flex-1 max-w-2xl hidden md:block">
           <form onSubmit={handleSearchSubmit} className="relative">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <input

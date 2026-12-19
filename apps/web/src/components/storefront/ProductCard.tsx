@@ -152,7 +152,7 @@ export function ProductCard({ product }: { product: any }) {
             </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-1">
             <div className="flex items-center gap-1.5 text-xs">
               {product.reviewCount > 0 && product.ratingAvg > 0 ? (
                 <>
@@ -171,7 +171,7 @@ export function ProductCard({ product }: { product: any }) {
               type="button"
               disabled={!product.inStock || adding}
               onClick={handleAdd}
-              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40 transition-opacity hover:opacity-90"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white disabled:opacity-40 transition-opacity hover:opacity-90"
               style={{ backgroundColor: 'var(--brand-accent, #9f2089)' }}
             >
               <ShoppingCart className="h-3.5 w-3.5" />
