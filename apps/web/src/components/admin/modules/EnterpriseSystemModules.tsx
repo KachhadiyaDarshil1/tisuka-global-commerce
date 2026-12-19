@@ -1466,15 +1466,34 @@ export function IntegrationsAdminModule() {
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {data.integrations.map((integ: any) => (
           <div key={integ.id} className="rounded-2xl bg-white border border-slate-200 p-4 space-y-3 text-xs">
-            <div className="flex justify-between items-start">
+            <div className="flex justify-between items-start gap-2">
               <div>
                 <p className="font-bold text-slate-900">{integ.name}</p>
                 <p className="text-[11px] text-slate-400">{integ.category}</p>
               </div>
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${integ.isEnabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
+              <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold shrink-0 ${integ.isEnabled ? 'bg-emerald-100 text-emerald-800' : integ.status === 'ERROR' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-900'}`}>
                 {integ.status}
               </span>
             </div>
+            {Array.isArray(integ.credentials) && integ.credentials.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 text-[10px] text-slate-500">
+                {integ.credentials.map((cr: any) => (
+                  <span key={cr.keyName} className="rounded bg-slate-100 px-1.5 py-0.5 font-mono">
+                    {cr.keyName}: {cr.maskedPreview}
+                  </span>
+                ))}
+              </div>
+            )}
+            {integ.config?.pickupLocation && (
+              <p className="text-[11px] text-emerald-700 font-medium">
+                Pickup Location: {integ.config.pickupLocation}
+              </p>
+            )}
+            {integ.lastError && (
+              <p className="rounded-lg bg-rose-50 border border-rose-200 p-2 text-[11px] text-rose-700">
+                {integ.lastError}
+              </p>
+            )}
             <div className="flex gap-2">
               <button
                 type="button"
@@ -1524,15 +1543,15 @@ export function IntegrationsAdminModule() {
             setErrMsg('');
             setMsg('');
             try {
-              const credentials: Record<string, string> = {
-                apiKey: apiKey.trim(),
-                apiSecret: apiSecret.trim(),
-              };
-              if (webhookSecret.trim()) {
-                credentials.webhookSecret = webhookSecret.trim();
-              }
-              if (pickupLocation.trim()) {
-                credentials.pickupLocation = pickupLocation.trim();
+              const credentials: Record<string, string> = {};
+              if (apiKey.trim()) credentials.apiKey = apiKey.trim();
+              if (apiSecret.trim()) credentials.apiSecret = apiSecret.trim();
+              if (webhookSecret.trim()) credentials.webhookSecret = webhookSecret.trim();
+              if (pickupLocation.trim()) credentials.pickupLocation = pickupLocation.trim();
+              if (Object.keys(credentials).length === 0) {
+                setErrMsg('Please fill at least one field to update.');
+                setSavingCreds(false);
+                return;
               }
               await apiRequest(`/admin/integrations/${selectedCode}/credentials`, {
                 method: 'PUT',
@@ -1554,6 +1573,12 @@ export function IntegrationsAdminModule() {
           }}
           className="rounded-2xl bg-white border border-slate-200 p-5 space-y-3 max-w-lg text-xs"
         >
+          {(() => {
+            const hasSaved = Boolean(
+              data.integrations.find((i: any) => i.code === selectedCode)?.credentials?.length,
+            );
+            return (
+              <>
           <div className="flex items-center justify-between gap-2">
             <h3 className="font-bold text-sm">Configure {selectedCode} Credentials</h3>
             <button
@@ -1570,48 +1595,83 @@ export function IntegrationsAdminModule() {
             </button>
           </div>
           <input
-            required
+            required={!hasSaved}
+            autoComplete="off"
+            name={`${selectedCode.toLowerCase()}_api_key`}
             placeholder={
-              selectedCode === 'RAZORPAY'
+              (selectedCode === 'RAZORPAY'
                 ? 'Razorpay Key ID (rzp_test_... or rzp_live_...)'
                 : selectedCode === 'SHIPROCKET'
                   ? 'Shiprocket API User Email'
-                  : 'API Key / Client ID'
+                  : 'API Key / Client ID') + (hasSaved ? ' (optional — leave blank to keep existing)' : '')
             }
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
             className="w-full rounded-lg border border-slate-300 px-3 py-2"
           />
           <input
-            required
+            required={!hasSaved}
             type="password"
+            autoComplete="new-password"
+            name={`${selectedCode.toLowerCase()}_api_secret`}
             placeholder={
-              selectedCode === 'RAZORPAY'
+              (selectedCode === 'RAZORPAY'
                 ? 'Razorpay Key Secret'
                 : selectedCode === 'SHIPROCKET'
                   ? 'Shiprocket API User Password'
-                  : 'API Secret / Signing Key'
+                  : 'API Secret / Signing Key') + (hasSaved ? ' (optional — leave blank to keep existing)' : '')
             }
             value={apiSecret}
             onChange={(e) => setApiSecret(e.target.value)}
             className="w-full rounded-lg border border-slate-300 px-3 py-2"
           />
+              </>
+            );
+          })()}
           {selectedCode === 'SHIPROCKET' && (
             <input
+              autoComplete="off"
+              name="shiprocket_pickup_location"
               placeholder="Shiprocket Pickup Location Nickname (Optional, default: Primary)"
               value={pickupLocation}
               onChange={(e) => setPickupLocation(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2"
             />
           )}
-          {(selectedCode === 'RAZORPAY' || selectedCode === 'SHIPROCKET') && (
+          {selectedCode === 'SHIPROCKET' && (
+            <div className="space-y-1.5">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  autoComplete="off"
+                  name="shiprocket_webhook_token"
+                  placeholder="Webhook Token (x-api-key) — must match Shiprocket Token box"
+                  value={webhookSecret}
+                  onChange={(e) => setWebhookSecret(e.target.value)}
+                  className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rand = `tk_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 8)}`;
+                    setWebhookSecret(rand);
+                  }}
+                  className="rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 font-semibold text-slate-700 hover:bg-slate-100 shrink-0"
+                >
+                  Generate
+                </button>
+              </div>
+              <p className="text-[10px] text-slate-500">
+                Paste this exact same token into Shiprocket &rarr; Settings &rarr; Webhooks &rarr; Token field. Never use your Shiprocket password here.
+              </p>
+            </div>
+          )}
+          {selectedCode === 'RAZORPAY' && (
             <input
               type="password"
-              placeholder={
-                selectedCode === 'SHIPROCKET'
-                  ? 'Shiprocket Webhook Security Token / x-api-key (Optional)'
-                  : 'Razorpay Webhook Secret (Optional, recommended for live webhooks)'
-              }
+              autoComplete="new-password"
+              name="razorpay_webhook_secret"
+              placeholder="Razorpay Webhook Secret (Optional, recommended for live webhooks)"
               value={webhookSecret}
               onChange={(e) => setWebhookSecret(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2"

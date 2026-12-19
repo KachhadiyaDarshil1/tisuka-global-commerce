@@ -615,7 +615,14 @@ export class SystemAdminService {
         take: 30,
       }),
     ]);
-    return { integrations, webhooks, webhookDeliveries, inboundWebhooks };
+    const safeIntegrations = integrations.map((integ) => {
+      const cfg = { ...((integ.config as Record<string, any> | null) || {}) };
+      delete cfg.cachedTokenEncrypted;
+      delete cfg.cachedTokenHash;
+      delete cfg.cachedTokenExpiresAt;
+      return { ...integ, config: cfg };
+    });
+    return { integrations: safeIntegrations, webhooks, webhookDeliveries, inboundWebhooks };
   }
 
   async saveIntegrationCredentials(
@@ -648,11 +655,17 @@ export class SystemAdminService {
       });
     }
 
+    const existingCfg = { ...((integration.config as Record<string, any> | null) || {}) };
+    delete existingCfg.cachedTokenEncrypted;
+    delete existingCfg.cachedTokenHash;
+    delete existingCfg.cachedTokenExpiresAt;
+
     const updated = await this.prisma.integration.update({
       where: { id: integration.id },
       data: {
-        config: body.config ?? (integration.config as any),
+        config: body.config ?? existingCfg,
         status: 'CREDENTIALS_SAVED',
+        lastError: null,
       },
       include: {
         credentials: { select: { keyName: true, maskedPreview: true } },

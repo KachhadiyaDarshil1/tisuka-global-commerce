@@ -644,6 +644,22 @@ export class JobsService implements OnModuleDestroy {
       };
     }
 
+    if (options?.allowTestAck && trackingNumber) {
+      const realShipment = await this.prisma.shipment.findUnique({
+        where: { trackingNumber },
+        select: { id: true },
+      });
+      if (!realShipment) {
+        return {
+          verified: true,
+          testAck: true,
+          ignoredUnknownAwb: true,
+          trackingNumber,
+          provider,
+        };
+      }
+    }
+
     const eventId =
       String(normalizedPayload.eventId || '').trim() ||
       this.crypto.sha256(`${provider}:${rawBody}`);
@@ -654,6 +670,7 @@ export class JobsService implements OnModuleDestroy {
     if (existing && existing.status === 'PROCESSED') {
       return {
         deduplicated: true,
+        verified: true,
         status: 'DUPLICATE',
         eventId,
         provider,

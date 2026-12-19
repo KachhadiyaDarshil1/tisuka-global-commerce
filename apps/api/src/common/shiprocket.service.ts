@@ -72,11 +72,39 @@ export class ShiprocketService {
     return crypto.createHash('sha256').update(`${creds.email}:${creds.password}`).digest('hex');
   }
 
-  async authenticate(creds: Pick<ShiprocketCredentials, 'email' | 'password'>, forceRefresh = false): Promise<string> {
+  async authenticate(
+    creds: Pick<ShiprocketCredentials, 'email' | 'password'>,
+    forceRefresh = false,
+  ): Promise<string> {
     const key = this.credCacheKey(creds);
     const cached = this.tokenCache.get(key);
     if (!forceRefresh && cached && cached.expiresAt > Date.now() + 60_000) {
       return cached.token;
+    }
+
+    // Check PostgreSQL-persisted 8-day JWT cache so worker restarts / idle boots do not re-login repeatedly
+    if (!forceRefresh) {
+      try {
+        const integ = await this.prisma.integration.findUnique({
+          where: { code: 'SHIPROCKET' },
+          select: { id: true, config: true },
+        });
+        const cfg = (integ?.config as Record<string, any> | null) || {};
+        if (
+          cfg.cachedTokenHash === key &&
+          cfg.cachedTokenEncrypted &&
+          Number(cfg.cachedTokenExpiresAt || 0) > Date.now() + 5 * 60_000
+        ) {
+          const decrypted = this.crypto.decryptSecret(String(cfg.cachedTokenEncrypted));
+          if (decrypted) {
+            const expiresAt = Number(cfg.cachedTokenExpiresAt);
+            this.tokenCache.set(key, { token: decrypted, expiresAt });
+            return decrypted;
+          }
+        }
+      } catch {
+        // Ignore cache read error and authenticate cleanly
+      }
     }
 
     let res: Response;
@@ -102,25 +130,57 @@ export class ShiprocketService {
     }
 
     const token = String(json.token);
-    // Shiprocket tokens remain valid for 10 days; cache cleanly for 8 days
-    this.tokenCache.set(key, {
-      token,
-      expiresAt: Date.now() + 8 * 24 * 60 * 60 * 1000,
-    });
+    const expiresAt = Date.now() + 8 * 24 * 60 * 60 * 1000;
+    // Shiprocket tokens remain valid for 10 days; cache in memory and encrypted in DB for 8 days
+    this.tokenCache.set(key, { token, expiresAt });
+
+    try {
+      const integ = await this.prisma.integration.findUnique({
+        where: { code: 'SHIPROCKET' },
+        select: { id: true, config: true },
+      });
+      if (integ) {
+        const prevCfg = (integ.config as Record<string, any> | null) || {};
+        await this.prisma.integration.update({
+          where: { id: integ.id },
+          data: {
+            config: {
+              ...prevCfg,
+              cachedTokenHash: key,
+              cachedTokenEncrypted: this.crypto.encryptSecret(token),
+              cachedTokenExpiresAt: expiresAt,
+            },
+          },
+        });
+      }
+    } catch {
+      // Non-fatal: in-memory token still valid
+    }
+
     return token;
   }
 
   async testConnectionWithCreds(
     creds: Pick<ShiprocketCredentials, 'email' | 'password'>,
   ): Promise<{ pickupLocations: { name: string; pinCode?: string }[] }> {
-    const token = await this.authenticate(creds, true);
-    const res = await fetch(`${this.baseUrl}/settings/company/pickup`, {
+    let token = await this.authenticate(creds, false);
+    let res = await fetch(`${this.baseUrl}/settings/company/pickup`, {
       method: 'GET',
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
       },
     });
+    if (res.status === 401) {
+      token = await this.authenticate(creds, true);
+      res = await fetch(`${this.baseUrl}/settings/company/pickup`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+      });
+    }
     const json: any = await res.json().catch(() => null);
     if (!res.ok) {
       throw new BadRequestException(
